@@ -1,0 +1,126 @@
+"""ColonyClassifier: the colony as a small, easy-to-use incremental classifier.
+
+    clf = ColonyClassifier()
+    clf.partial_fit(X1, y1)            # learn some classes
+    clf.partial_fit(X2, y2)            # later: learn new classes; old ones are kept
+    clf.predict(X)                     # labels (any hashable labels, not only 0..k)
+    clf.explain(x)                     # which cell decided, how far, how big
+    clf.memory()                       # cells, numbers stored, raw samples kept
+    clf.save("model.npz"); ColonyClassifier.load("model.npz")
+
+Inputs are plain feature vectors (rows of numbers). Defaults are the recipe measured in
+the README: strongest cell decides, protected cells, large cells win less, a spacing cap
+(keeps a ring of the last 40 samples per class), and an optional cap on new cells per call.
+Radii are set automatically from the spread of the first samples, so the features only
+need to be on one consistent scale (for example unit length after cosine normalisation).
+"""
+import numpy as np
+
+from colony import Colony
+
+
+class ColonyClassifier:
+    def __init__(self, max_cells=5000, radius_factor=0.5, epochs=2, budget=None, budget_frac=None,
+                 exemplars=0, normalize=False, seed=0, **colony_options):
+        """budget: at most this many new cells per partial_fit call; budget_frac: same, as a fraction
+        of that call's batch size. exemplars: real samples kept per class and replayed later.
+        normalize=True scales every sample to unit length (cosine geometry)."""
+        self.max_cells, self.radius_factor, self.epochs = max_cells, radius_factor, epochs
+        self.budget, self.budget_frac, self.exemplars = budget, budget_frac, exemplars
+        self.normalize, self.seed, self.opts = normalize, seed, colony_options
+        self.colony = None
+        self.classes_ = []
+
+    # ---- helpers ----
+    def _x(self, X):
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        if self.normalize:
+            X = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+        return X
+
+    def _make(self, X):
+        rng = np.random.default_rng(self.seed)
+        first = X[rng.permutation(len(X))[:30]]
+        d = np.sqrt(np.maximum(((first[:, None] - first[None]) ** 2).sum(-1), 0))
+        med = float(np.median(d[np.triu_indices(len(first), 1)])) if len(first) > 1 else 1.0
+        r0 = self.radius_factor * med
+        kw = dict(vote_k=1, protect=True, decision_power=0.5, spacing=0.5, route=True)
+        kw.update(self.opts)
+        return Colony(r0=r0, r_min=0.12 * r0, max_cells=self.max_cells, seed=self.seed,
+                      exemplars=self.exemplars, **kw)
+
+    # ---- learning ----
+    def partial_fit(self, X, y):
+        """Learn from a batch. New labels are allowed at any time."""
+        X, y = self._x(X), list(y)
+        for label in y:
+            if label not in self.classes_:
+                self.classes_.append(label)
+        if self.colony is None:
+            self.colony = self._make(X)
+        b = self.budget
+        if b is None and self.budget_frac is not None:
+            b = max(1, int(round(self.budget_frac * len(X))))
+        ids = [self.classes_.index(label) for label in y]
+        self.colony.fit(X, ids, epochs=self.epochs, max_new_cells=b)
+        return self
+
+    def fit(self, X, y):
+        """Forget everything and learn from this batch."""
+        self.colony, self.classes_ = None, []
+        return self.partial_fit(X, y)
+
+    # ---- using it ----
+    def predict(self, X):
+        ids = self.colony.predict_many(self._x(X))
+        return [self.classes_[i] for i in ids]
+
+    def score(self, X, y):
+        return float(np.mean([p == t for p, t in zip(self.predict(X), y)]))
+
+    def explain(self, x):
+        """Which cell decided for one sample: its class, distance, radius, energy and index."""
+        c, x = self.colony, self._x(x)
+        dist = np.sqrt(c._dist2(x))[0]
+        score = dist / c.R[:c.n] ** c.decision_power
+        i = int(score.argmin())
+        return dict(label=self.classes_[int(c.Y[i])], cell=i, distance=float(dist[i]),
+                    radius=float(c.R[i]), energy=float(c.E[i]))
+
+    def memory(self):
+        c = self.colony
+        dim = c.C.shape[1]
+        return dict(cells=int(c.n), numbers_in_cells=int(c.n * (dim + 1)),
+                    raw_samples=int(sum(len(v) for v in c._seen.values()) + sum(len(v) for v in c._mem.values())))
+
+    # ---- saving ----
+    def save(self, path):
+        c = self.colony
+        seen = {f"seen_{k}": np.asarray(v) for k, v in c._seen.items()}
+        mem = {f"mem_{k}": np.asarray(v) for k, v in c._mem.items()}
+        np.savez(path, C=c.C[:c.n], R=c.R[:c.n], Y=c.Y[:c.n], E=c.E[:c.n], P=c.P[:c.n], H=c.H[:c.n],
+                 classes=np.array(self.classes_, dtype=object), r0=c.r0, r_min=c.r_min,
+                 normalize=self.normalize, max_cells=self.max_cells, epochs=self.epochs, seed=self.seed,
+                 **seen, **mem)
+
+    @classmethod
+    def load(cls, path):
+        z = np.load(path, allow_pickle=True)
+        self = cls(max_cells=int(z["max_cells"]), epochs=int(z["epochs"]), normalize=bool(z["normalize"]),
+                   seed=int(z["seed"]))
+        self.classes_ = list(z["classes"])
+        n, dim = len(z["C"]), z["C"].shape[1]
+        c = Colony(r0=float(z["r0"]), r_min=float(z["r_min"]), max_cells=self.max_cells, vote_k=1, protect=True,
+                   decision_power=0.5, spacing=0.5, route=True, seed=self.seed)
+        c._alloc(dim)
+        for name in ("C", "R", "Y", "E", "P", "H"):
+            getattr(c, name)[:n] = z[name]
+        c.N2[:n] = (c.C[:n] ** 2).sum(1)
+        c.n = n
+        for key in z.files:
+            if key.startswith("seen_"):
+                c._seen[int(key[5:])] = list(z[key])
+            elif key.startswith("mem_"):
+                c._mem[int(key[4:])] = z[key]
+        self.colony = c
+        return self

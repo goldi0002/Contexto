@@ -19,15 +19,36 @@ forgetting, and fewer stored items than kNN.
 
 | file | what |
 |---|---|
+| `classifier.py` | **`ColonyClassifier`**: the easy-to-use interface (below) |
 | `colony.py` | the colony and its opt-in options (below) |
 | `fast.py` | `FastColony`: k-means regions, about 22x faster queries, same accuracy |
 | `learned_patches.py` | learned image features: patch detectors (births + k-means), max-pooled |
 | `learned_patches_1d.py` | the same for time series |
 | `metrics.py`, `datasets.py`, `mnist.py`, `sensors.py`, `baselines.py` | distances and PCA, toy data, MNIST loader, sensor loader (downloads UCR/UEA sets), kNN and small MLP baselines |
 | `benchmark*.py` | one script per table below |
-| `test_*.py` | 17 tests (`python3 -m pytest -q`) |
+| `test_*.py` | 19 tests (`python3 -m pytest -q`) |
 
 Run from `colony_net/`: `python3 benchmark_mnist.py --train 10000`, `python3 benchmark_sensors.py`, and so on.
+
+## Using it: `ColonyClassifier`
+
+```python
+from classifier import ColonyClassifier
+
+clf = ColonyClassifier(max_cells=5000, budget=700, normalize=True)   # budget = max new cells per call
+clf.partial_fit(X_first, y_first)      # learn some classes
+clf.partial_fit(X_later, y_later)      # later: new classes may appear; old ones are kept
+clf.predict(X)                         # labels can be any hashable values
+clf.explain(x)                         # which cell decided: label, distance, radius, energy
+clf.memory()                           # cells, numbers stored in cells, raw samples kept
+clf.save("model.npz"); clf = ColonyClassifier.load("model.npz")   # a loaded model can keep learning
+```
+
+It takes plain feature vectors (rows of numbers) on one consistent scale; radii are set automatically from
+the spread of the first samples, and the defaults are the recipe measured below (strongest cell decides, protected cells,
+spacing cap). Check on MNIST with the learned patch features, with no tuning of the radii (10,000 training images): one
+batch fit scores 0.976; learning the five digit pairs one after another with `budget=700` gives 0.965 on all ten digits
+at the end with 3,421 cells (0.999, 0.991, 0.980, 0.979 after the first four pairs). One run, one seed.
 
 ## Options in `colony.py` (all off by default)
 
