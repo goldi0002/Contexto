@@ -30,6 +30,12 @@ Options that reduce forgetting when new classes arrive later (all off by default
                           class's own samples (spacing_source='samples': a ring of its last 40
                           samples; 'cells': spacing between its own cell centers, no samples kept).
                           Stops a class learned while alone from getting a few huge cells.
+  exemplars=m             keep m real samples per class (random, kept after the class is learned) and mix
+                          them into every later fit() (exemplar_rep copies per epoch): old classes keep
+                          meeting REAL samples instead of pretend ones drawn from degraded cells
+  fit(..., max_new_cells=b)  at most b cells may be added (births + mitosis) while fitting that batch
+                          (e.g. per task). Without it a new class floods the colony with thousands of
+                          small cells that eat old territory; a budget per task stops that.
   geometric_shrink=rho    an enemy hit sets radius <= rho * distance to the enemy sample,
                           so repeated hits do not keep shrinking a cell, and the cell is
                           only charged energy when its radius actually retreated
@@ -52,13 +58,16 @@ class Colony:
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0,
                  vote_k=None, route=False, probe=5, route_min=1500,
                  protect=False, decision_power=1.0, geometric_shrink=None,
-                 spacing=None, spacing_source='samples', spacing_k=40):
+                 spacing=None, spacing_source='samples', spacing_k=40,
+                 exemplars=0, exemplar_rep=1):
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
         self.vote_k = vote_k
         self.protect, self.decision_power, self.geometric_shrink = protect, decision_power, geometric_shrink
         self.spacing, self.spacing_source, self.spacing_k = spacing, spacing_source, spacing_k
+        self.exemplars, self.exemplar_rep = exemplars, exemplar_rep
+        self._mem = {}         # class -> stored real exemplars (exemplars>0)
         self._seen = {}        # class -> ring of its most recent real samples (spacing_source='samples')
         self._cell_gap = {}    # class -> (births at last estimate, estimated spacing) (spacing_source='cells')
         self.route, self.probe, self.route_min = route, probe, route_min  # fast training (see learn)
@@ -293,7 +302,7 @@ class Colony:
         return out
 
     def fit(self, X, Y, epochs=15, log=None, rehearse=0.0, rehearse_scale=1.0,
-            rehearse_mix=0.0, mix_k=3):
+            rehearse_mix=0.0, mix_k=3, max_new_cells=None):
         """Learn from (X, Y). With rehearse > 0 the colony also dreams: before each
         epoch it draws rehearse * len(X) pretend samples from the cells it already
         has (a cell's center plus noise about rehearse_scale radii wide, labelled with
@@ -304,6 +313,24 @@ class Colony:
         cells with plausible samples."""
         X = np.asarray(X, dtype=float)
         Y = list(Y)
+        if max_new_cells is not None or self.exemplars:
+            if self.C is None:
+                self._alloc(X.shape[1])         # allocate with the full max_cells before limiting
+        cap = self.max_cells
+        if max_new_cells is not None:
+            self.max_cells = min(cap, self.n + max_new_cells)
+        try:
+            return self._fit(X, Y, epochs, log, rehearse, rehearse_scale, rehearse_mix, mix_k)
+        finally:
+            self.max_cells = cap
+
+    def _fit(self, X, Y, epochs, log, rehearse, rehearse_scale, rehearse_mix, mix_k):
+        Xnew, Ynew = X, np.asarray(Y)
+        if self._mem:
+            ex = np.vstack(list(self._mem.values()))
+            ey = np.concatenate([[c] * len(v) for c, v in self._mem.items()])
+            X = np.vstack([X] + [ex] * self.exemplar_rep)
+            Y = list(Y) + [int(c) for c in ey] * self.exemplar_rep
         old = nb = None
         if rehearse > 0 and self.n:
             old = (self.C[:self.n].copy(), self.R[:self.n].copy(), self.Y[:self.n].copy())
@@ -334,6 +361,12 @@ class Colony:
             self.end_epoch()
             if log:
                 log(ep, self)
+        if self.exemplars:
+            g = np.random.default_rng(self.rng.randrange(2 ** 31))
+            for c in np.unique(Ynew):
+                if int(c) not in self._mem:
+                    Xc = Xnew[Ynew == c]
+                    self._mem[int(c)] = Xc[g.permutation(len(Xc))[:self.exemplars]].copy()
         return self
 
     def accuracy(self, X, Y):
