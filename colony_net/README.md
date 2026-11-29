@@ -298,7 +298,7 @@ samples lie between a cell and a neighbouring cell of the same class. Old classe
   so it is no longer free of stored data. Measuring spacing from the cells alone does not give
   that gain (0.663).
 - On 'together' and streaming the new options change little (0.753 and 0.708 averages, kNN
-  0.772 and 0.704); I have not yet re-run MNIST or the toy problems with them.
+  0.772 and 0.704). On 10,000 MNIST images the spacing cap costs nothing (test 0.962 without, 0.964 with either spacing source, 0.965 with protect + power + spacing); I have not re-run the toy problems.
 
 **Class-incremental MNIST** (`benchmark_incremental_mnist.py`, five tasks of two digits, 3 seeds;
 numbers from a subagent run that I have not re-run). The colony beats a fine-tuned MLP
