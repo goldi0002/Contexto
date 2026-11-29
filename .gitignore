@@ -3,3 +3,4 @@ __pycache__/
 fitness.svg
 colony_net/data/mnist/
 colony_net/data/sensors/
+.claude/
