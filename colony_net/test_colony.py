@@ -95,3 +95,25 @@ def test_rehearsal_mixes_pretend_samples_from_old_cells_into_training():
     assert {cell.y for cell in c.cells} == {0, 1, 2}           # old classes still present
     assert c.n > before                                         # new class added cells
     assert c.accuracy([a for a, _ in A], [b for _, b in A]) > 0.8
+
+
+def test_spacing_cap_follows_the_classes_own_sample_spacing():
+    import numpy as np
+    pts = np.array([[float(i), 0.0] for i in range(10)])     # samples exactly 1.0 apart
+    for src in ("samples", "cells"):
+        c = Colony(r0=5.0, max_cells=50, vote_k=1, spacing=0.5, spacing_source=src)
+        c._alloc(2)
+        assert c._spacing_cap(0) == np.inf                    # too little evidence yet
+        for p in pts:
+            c._remember(p, 0) if src == "samples" else c._add(p, 5.0, 0)
+        assert abs(c._spacing_cap(0) - 0.5) < 1e-9            # 0.5 x median nearest-neighbour distance
+
+
+def test_rehearsal_with_interpolation_runs_and_adds_samples_between_cells():
+    X, Y = D.spirals(n_per_arm=100, arms=3, noise=0.03)
+    A = [(x, y) for x, y in zip(X, Y) if y < 2]
+    B = [(x, y) for x, y in zip(X, Y) if y == 2]
+    c = Colony(max_cells=800, vote_k=1, protect=True, spacing=0.5).fit([a for a, _ in A], [b for _, b in A], epochs=6)
+    c.fit([a for a, _ in B], [b for _, b in B], epochs=4, rehearse=1.0, rehearse_scale=1.0, rehearse_mix=0.7)
+    assert {cell.y for cell in c.cells} == {0, 1, 2}
+    assert c.accuracy([a for a, _ in A], [b for _, b in A]) > 0.8

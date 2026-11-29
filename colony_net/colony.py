@@ -26,6 +26,10 @@ Options that reduce forgetting when new classes arrive later (all off by default
                           distance / radius (p=0.5 stops big new cells beating small old ones)
   fit(..., rehearse=m)    while learning new classes, mix in pretend samples drawn from the
                           colony's own cells so old territory stays contested
+  spacing=f               a newborn cell's radius is capped at f x the typical spacing between the
+                          class's own samples (spacing_source='samples': a ring of its last 40
+                          samples; 'cells': spacing between its own cell centers, no samples kept).
+                          Stops a class learned while alone from getting a few huge cells.
   geometric_shrink=rho    an enemy hit sets radius <= rho * distance to the enemy sample,
                           so repeated hits do not keep shrinking a cell, and the cell is
                           only charged energy when its radius actually retreated
@@ -47,12 +51,16 @@ class Colony:
     def __init__(self, r0=0.25, r_min=0.02, gain=0.4, pain=0.8, pull=0.05,
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0,
                  vote_k=None, route=False, probe=5, route_min=1500,
-                 protect=False, decision_power=1.0, geometric_shrink=None):
+                 protect=False, decision_power=1.0, geometric_shrink=None,
+                 spacing=None, spacing_source='samples', spacing_k=40):
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
         self.vote_k = vote_k
         self.protect, self.decision_power, self.geometric_shrink = protect, decision_power, geometric_shrink
+        self.spacing, self.spacing_source, self.spacing_k = spacing, spacing_source, spacing_k
+        self._seen = {}        # class -> ring of its most recent real samples (spacing_source='samples')
+        self._cell_gap = {}    # class -> (births at last estimate, estimated spacing) (spacing_source='cells')
         self.route, self.probe, self.route_min = route, probe, route_min  # fast training (see learn)
         self._G = None
         self.rng = random.Random(seed)
@@ -136,8 +144,39 @@ class Colony:
         if enemy.any():
             d2 = self.N2[rows] - 2 * (self.C[rows] @ x) + x @ x
             r = min(r, float(np.sqrt(max(d2[enemy].min(), 0.0))) * 0.5)
+        if self.spacing is not None:
+            r = min(r, self._spacing_cap(y))
         if n < self.max_cells:
             self._add(x, max(r, self.r_min), y)
+
+    def _remember(self, x, y):
+        ring = self._seen.setdefault(int(y), [])
+        ring.append(x.copy())
+        if len(ring) > self.spacing_k:
+            ring.pop(0)
+
+    def _spacing_cap(self, y):
+        """spacing x the median nearest-neighbour distance within the class (infinite
+        until the class has 6 samples or cells to measure)."""
+        if self.spacing_source == 'samples':
+            pts = np.array(self._seen.get(int(y), []))
+        else:
+            mine = np.nonzero(self.Y[:self.n] == y)[0]
+            done, gap = self._cell_gap.get(int(y), (-99, np.inf))
+            if len(mine) < 6:
+                return np.inf
+            if len(mine) - done < 10:           # re-measure only every 10 new cells
+                return gap
+            pts = self.C[mine[-200:]]
+        if len(pts) < 6:
+            return np.inf
+        sq = (pts * pts).sum(1)
+        d2 = np.maximum(sq[:, None] - 2 * pts @ pts.T + sq[None, :], 0.0)
+        np.fill_diagonal(d2, np.inf)
+        gap = self.spacing * float(np.median(np.sqrt(d2.min(1))))
+        if self.spacing_source != 'samples':
+            self._cell_gap[int(y)] = (len(mine), gap)
+        return gap
 
     # ---- fast training: compare a sample only with nearby cells -------------
     def _build_index(self):
@@ -162,8 +201,10 @@ class Colony:
         parts.append(np.arange(self._built, self.n))
         return np.concatenate(parts)
 
-    def learn(self, x, y):
+    def learn(self, x, y, _real=True):
         x = np.asarray(x, dtype=float)
+        if self.spacing is not None and self.spacing_source == 'samples' and _real:
+            self._remember(x, y)
         if self.C is None:
             self._alloc(len(x))
         own_best = 0.0
@@ -236,30 +277,60 @@ class Colony:
                 self._add(twin, self.R[i], self.Y[i], self.E[i])
                 self.P[self.n - 1] = self.P[i]
 
-    def fit(self, X, Y, epochs=15, log=None, rehearse=0.0, rehearse_scale=1.0):
+    def _neighbours(self, C0, Y0, k):
+        """For every old cell, its k nearest cells of the same class (itself if alone)."""
+        n = len(C0)
+        k = min(k, max(n - 1, 1))
+        sq = (C0 * C0).sum(1)
+        out = np.tile(np.arange(n)[:, None], (1, k))
+        for i in range(0, n, 500):
+            D = sq[i:i + 500, None] - 2 * C0[i:i + 500] @ C0.T + sq[None, :]
+            D[Y0[i:i + 500, None] != Y0[None, :]] = np.inf
+            D[np.arange(len(D)), np.arange(i, i + len(D))] = np.inf
+            near = np.argpartition(D, min(k, n - 1) - 1, axis=1)[:, :k] if n > 1 else out[i:i + 500]
+            ok = np.isfinite(np.take_along_axis(D, near, 1))
+            out[i:i + 500] = np.where(ok, near, np.arange(i, i + len(D))[:, None])
+        return out
+
+    def fit(self, X, Y, epochs=15, log=None, rehearse=0.0, rehearse_scale=1.0,
+            rehearse_mix=0.0, mix_k=3):
         """Learn from (X, Y). With rehearse > 0 the colony also dreams: before each
         epoch it draws rehearse * len(X) pretend samples from the cells it already
-        has (a cell's center plus noise about one radius wide, labelled with the
-        cell's class) and mixes them in, so old territory stays contested while
-        new classes arrive."""
+        has (a cell's center plus noise about rehearse_scale radii wide, labelled with
+        the cell's class) and mixes them in, so old territory stays contested while
+        new classes arrive. rehearse_mix=p makes a fraction p of the pretend samples
+        interpolations instead: a random point on the segment between an old cell and
+        one of its mix_k nearest cells of the same class, which fills the gaps between
+        cells with plausible samples."""
         X = np.asarray(X, dtype=float)
         Y = list(Y)
-        old = None
+        old = nb = None
         if rehearse > 0 and self.n:
             old = (self.C[:self.n].copy(), self.R[:self.n].copy(), self.Y[:self.n].copy())
+            if rehearse_mix > 0:
+                nb = self._neighbours(old[0], old[2], mix_k)
         dim = X.shape[1]
+        order = list(range(len(X)))     # shuffled in place across epochs (keeps old runs reproducible)
         for ep in range(epochs):
             Xe, Ye = X, Y
             if old is not None:
                 m = int(rehearse * len(X))
                 pick = np.random.default_rng(self.rng.randrange(2 ** 31)).integers(0, len(old[0]), m)
                 noise = np.random.default_rng(self.rng.randrange(2 ** 31)).normal(size=(m, dim))
-                Xe = np.vstack([X, old[0][pick] + noise * (old[1][pick] * rehearse_scale / np.sqrt(dim))[:, None]])
+                P = old[0][pick] + noise * (old[1][pick] * rehearse_scale / np.sqrt(dim))[:, None]
+                if nb is not None:
+                    g = np.random.default_rng(self.rng.randrange(2 ** 31))
+                    use = g.random(m) < rehearse_mix
+                    other = nb[pick, g.integers(0, nb.shape[1], m)]
+                    t = g.random(m)[:, None]
+                    seg = old[0][pick] + t * (old[0][other] - old[0][pick])
+                    P[use] = (seg + noise * (old[1][pick] * 0.5 / np.sqrt(dim))[:, None])[use]
+                Xe = np.vstack([X, P])
                 Ye = Y + [int(v) for v in old[2][pick]]
-            order = list(range(len(Xe)))
+                order = list(range(len(Xe)))
             self.rng.shuffle(order)
             for i in order:
-                self.learn(Xe[i], Ye[i])
+                self.learn(Xe[i], Ye[i], _real=i < len(X))
             self.end_epoch()
             if log:
                 log(ep, self)
