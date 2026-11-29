@@ -373,6 +373,32 @@ regions). Hyperparameters are chosen on a validation part carved from the traini
   BasicMotions mostly chose `raw=0` and still gained, but I did not run an ablation without it for the other sets.
 - The 24 configurations tried per dataset are a random subset of 504, and validation sets are small (17 series on BasicMotions), so selection is noisy.
 
+**Forgetting fixes on learned features** (`benchmark_learned_continual.py`). With only protect + power, learned
+1-D features forget more than raw ones (0.52 against 0.58). The fixes from the section above carry over
+and close the gap; the learned dictionary was fitted on the first-half classes only and then frozen.
+Settings (chosen on seeds 700-704, confirmed on 800-809 by a subagent, then re-run by me on seeds 1000-1009
+that nothing was tuned on): learned patches k=8, K=64, grid 2, alpha 0.5 plus 8 coarse per-channel means,
+`Colony(vote_k=1, protect=True, decision_power=0.5, spacing=0.5)`, `fit(..., rehearse=2.0, rehearse_scale=2.0, rehearse_mix=0.7)`.
+
+Seeds 1000-1009, average over the five datasets (old classes after new ones | same model trained together):
+
+| features and options | later | together |
+|---|---|---|
+| kNN on raw series | 0.749 | 0.749 |
+| raw, protect + power | 0.512 | 0.744 |
+| raw, all fixes | 0.784 | 0.767 |
+| learned, protect + power | 0.571 | 0.831 |
+| learned, + spacing | 0.757 | 0.835 |
+| **learned, all fixes** | **0.822** | **0.835** |
+
+Per dataset (later), learned with all fixes: BasicMotions 0.946, GunPoint 0.958, PLAID 0.709, ACSF1 0.593,
+ItalyPowerDemand 0.906. On the earlier seeds 800-809 the learned and raw 'later' scores were a tie (0.788 against 0.793); on
+these fresh seeds learned is ahead by about 4 points, so call it a tie to a small gain, with learned clearly ahead
+in 'together' (about 7 points). Geometric shrink hurt learned features, and spacing from cells only (no raw samples
+kept) was unreliable, so the recipe keeps the small ring of raw samples. Growing the dictionary when new classes
+arrive did not help: the new classes' short patches are matched about as well by the old dictionary, so growth only
+adds detectors for rare patches and their noise outweighs the benefit (average 0.54 against 0.57 frozen).
+
 ## Honest conclusion
 
 The colony is not a standard neural network, and not a better one. It is closest to
