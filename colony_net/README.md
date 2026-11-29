@@ -138,3 +138,46 @@ Final run: 50,000 training images.
 Also in this round: the birth step now uses cached cell norms instead of copying
 all enemy cells, making training about 5x faster on 784-dimensional data. Accuracy
 on the earlier benchmarks is unchanged.
+
+## Different distance measures (`metrics.py`, `benchmark_metrics.py`)
+
+The colony judges "how close" with Euclidean distance. Rather than change the
+colony, each measure is a transform applied to the inputs first:
+
+- **blur**: Gaussian smoothing, so small shifts and thickness changes barely matter
+- **cosine**: scale each image to length 1, so only the *shape* of the ink counts
+- **PCA**: keep only the main directions along which digits vary
+
+Search on a 10,000-image slice (validation accuracy, colony capped at 3,000 cells):
+
+| measure | colony | kNN |
+|---|---|---|
+| plain pixels | 0.885 | 0.949 |
+| cosine alone | 0.860 | 0.956 |
+| blur | 0.902 | 0.962 |
+| PCA 50 | 0.913 | 0.960 |
+| blur + cosine + PCA 50 | 0.923 | 0.966 |
+
+Final run on 50,000 training images, official test set scored once:
+
+| method | test accuracy | train time |
+|---|---|---|
+| backprop MLP | 0.978 | 24 s |
+| kNN, blur+cosine+PCA30 | 0.976 | none |
+| kNN, plain pixels | 0.968 | none |
+| **colony, blur+cosine+PCA30, 20,000 cells** | **0.944** | 66 s |
+| colony, blur+cosine+PCA30, 8,000 cells | 0.895 | 53 s |
+| colony, plain pixels, 8,000 cells | 0.860 | 254 s |
+
+**What this shows.**
+- A better distance measure took the colony from 0.860 to 0.895 with the same
+  8,000 cells, and made training about 5x faster, because the vectors have 30
+  numbers instead of 784.
+- The bigger gain came from allowing more cells: 20,000 cells reached 0.944.
+  On MNIST the colony was limited mostly by its cell cap, not only by the metric.
+- It is still behind kNN (0.976) and the backprop network (0.978), and it needs
+  20,000 cells where kNN simply stores the 50,000 images. A colony is effectively
+  a compressed, self-organising version of nearest-neighbour memory.
+- Cosine alone made the colony worse (0.860 vs 0.885); it only helped in
+  combination with blur and PCA.
+- The cell cap of 20,000 was not tuned, and results are from one split and seed.
