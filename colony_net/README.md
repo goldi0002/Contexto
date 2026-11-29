@@ -35,3 +35,36 @@ backprop network falls to 0.071 (catastrophic forgetting).
 - Only tested on small 2-D problems. High-dimensional data (images) would need
   a better distance measure than plain Euclidean.
 - Numbers come from a single seed and are not a rigorous benchmark.
+
+## Layered colony (`layered.py`)
+
+Two colonies stacked, with a selection step between them:
+
+1. **Sensor colony (unsupervised).** Slides a window over a sequence and grows a
+   cell for every local pattern it does not recognise. The same cells are reused
+   at every position, so patterns are found wherever they occur.
+2. **Selection.** A sensor cell survives only if it is common enough and its
+   presence almost always goes with one class. Noise cells die.
+3. **Decision colony (supervised).** The normal `Colony` classifies using only
+   the surviving features.
+
+    python3 benchmark_layers.py
+
+Task: 20-bit sequences. Class 0 has no motif, class 1 contains `11011`, class 2
+contains `01110`, anywhere in the sequence. 300 training, 600 test sequences.
+
+| method | test accuracy |
+|---|---|
+| layered colony | 1.000 (32 sensor cells, 2 survived: exactly the two motifs) |
+| flat colony (radius tuned) | 0.410 |
+| kNN | 0.572 |
+| backprop MLP (64 hidden) | 0.503 |
+
+Across 5 other seeds the layered colony scored 0.993 to 1.000.
+
+**Caveats.** The task was chosen so that reusing local feature detectors helps;
+it is the same idea as a convolutional network (shared local filters plus
+pooling), and a small CNN would solve it too. I did not compare against a CNN.
+The selection step only keeps features that are individually predictive, so it
+cannot find features that matter only in combination (for example XOR of two
+motifs). Only tested on synthetic binary sequences.
