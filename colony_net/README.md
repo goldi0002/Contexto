@@ -123,23 +123,23 @@ version stores more numbers than kNN.
 
 ### Text embeddings from a pretrained model (Banking77)
 
-`benchmark_embeddings.py`: 77 bank-customer intents arrive in 7 groups of 11 (random order per seed, 3 seeds); each sentence is a
-300-number vector from pretrained spaCy `en_core_web_md` word vectors (averaged over the sentence). The model learns each group
-only from that group's sentences and is scored on the official test sentences of all intents seen so far, single head.
-Test accuracy after groups 1..7:
+`benchmark_embeddings.py`: 77 bank-customer intents arrive in 7 groups of 11 (random order per seed, 3 seeds). Each sentence is turned
+into a vector by a pretrained encoder; a model learns each group only from that group's sentences and is scored on the official test
+sentences of all intents seen so far, single head. Two encoders: averaged spaCy word vectors (300 numbers, weak) and the
+`all-MiniLM-L6-v2` sentence encoder (384 numbers). Test accuracy after the last group | average over the seven groups:
 
-| method | after group 1 | after group 4 | after group 7 | average over groups | stored |
-|---|---|---|---|---|---|
-| MLP, fine-tuned only | 0.798 | 0.186 | 0.121 | 0.286 | |
-| MLP + replay of 200 sentences | 0.846 | 0.349 | 0.237 | 0.409 | 200 sentences |
-| kNN, all sentences | 0.786 | 0.558 | 0.471 | 0.588 | 8,502 sentences |
-| **colony (`ColonyClassifier`, default settings)** | 0.780 | 0.584 | **0.496** | **0.606** | 7,745 cells |
+| method | spaCy word vectors | MiniLM sentence encoder | stored |
+|---|---|---|---|
+| MLP, fine-tuned only | 0.121 \| 0.286 | 0.147 \| 0.360 | |
+| MLP + replay of 200 sentences | 0.237 \| 0.409 | 0.657 \| 0.794 | 200 sentences |
+| kNN, all sentences | 0.471 \| 0.588 | **0.916 \| 0.945** | 8,502 sentences |
+| **colony** (`ColonyClassifier`, default settings) | **0.496 \| 0.606** | 0.900 \| 0.937 | 7,745 cells / 5,960 cells |
 
-The colony beats the fine-tuned and replay networks by a wide margin and edges out kNN by about 2.5 points at the end, with only
-a little less memory. Honest limits: the absolute numbers are low because averaged word vectors are a weak sentence encoder (a
-modern sentence encoder was not reachable from this environment, and it would raise every method); the per-group cell cap was chosen
-on validation sentences and turned out to hurt here, so the final run uses no cap, and the colony then keeps almost as many cells as there are
-sentences (7,745 against 8,502), so its memory saving is small on this data. One dataset, three class orders.
+Reading it: with a good encoder the colony keeps old intents far better than the networks (0.900 against 0.657 for replay and 0.147 for
+fine-tuning), and gets within 1.6 points of kNN using about 70% as many stored vectors (5,960 cells against 8,502 sentences).
+With the weak word-vector encoder it edges kNN by 2.5 points, but that is a weaker setting. So the colony does not beat kNN here;
+it matches it closely at lower memory. The per-group cell cap was chosen on validation sentences and hurt in both runs, so the final runs use no cap.
+One dataset, three class orders. The MiniLM run needs `onnxruntime`, `tokenizers`, `huggingface_hub` and access to huggingface.co.
 
 ### Speed
 

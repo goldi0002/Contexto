@@ -9,11 +9,13 @@ intents seen so far, single head, no task id.
 Methods: colony (ColonyClassifier, with and without a per-task cell cap), kNN (stores every sentence),
 MLP fine-tuned only, MLP with a 200-sentence replay buffer. The cap is chosen on a validation split taken from the training set.
 
-Needs: pip install spacy, and the model wheel
+Encoders: --encoder spacy (default) or --encoder minilm (all-MiniLM-L6-v2 sentence encoder via onnxruntime + tokenizers + huggingface_hub; downloads from HuggingFace).
+spacy needs: pip install spacy, and the model wheel
 https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.7.1/en_core_web_md-3.7.1-py3-none-any.whl
 (pip install --no-deps on that file). The embeddings are cached in data/text/.
 
-    python3 benchmark_embeddings.py            # 3 seeds
+    python3 benchmark_embeddings.py                      # spaCy word vectors, 3 seeds
+    python3 benchmark_embeddings.py --encoder minilm     # sentence encoder
 """
 import argparse
 import csv
@@ -30,17 +32,43 @@ BASE = "https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/mast
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "text")
 
 
-def load():
-    os.makedirs(DATA, exist_ok=True)
-    cache = os.path.join(DATA, "banking77_md.npz")
-    if not os.path.exists(cache):
+def embedder(encoder):
+    """Return a function texts -> array of embeddings."""
+    if encoder == "spacy":
         import spacy
         nlp = spacy.load("en_core_web_md", disable=["parser", "ner", "tagger", "lemmatizer", "attribute_ruler"])
+        return lambda texts: np.array([d.vector for d in nlp.pipe(texts, batch_size=256)])
+    from huggingface_hub import hf_hub_download            # all-MiniLM-L6-v2, ONNX, mean pooled
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+    repo = "sentence-transformers/all-MiniLM-L6-v2"
+    tok = Tokenizer.from_file(hf_hub_download(repo, "tokenizer.json"))
+    tok.enable_truncation(max_length=128); tok.enable_padding()
+    sess = ort.InferenceSession(hf_hub_download(repo, "onnx/model.onnx"), providers=["CPUExecutionProvider"])
+    names = {i.name for i in sess.get_inputs()}
+
+    def run(texts):
+        out = []
+        for i in range(0, len(texts), 128):
+            enc = tok.encode_batch(texts[i:i + 128])
+            ids = np.array([e.ids for e in enc], dtype=np.int64); mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            feed = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+            h = sess.run(None, {k: v for k, v in feed.items() if k in names})[0]
+            out.append((h * mask[..., None]).sum(1) / mask.sum(1, keepdims=True))
+        return np.vstack(out)
+    return run
+
+
+def load(encoder="spacy"):
+    os.makedirs(DATA, exist_ok=True)
+    cache = os.path.join(DATA, "banking77_" + ("md" if encoder == "spacy" else encoder) + ".npz")
+    if not os.path.exists(cache):
+        emb = embedder(encoder)
         out = {}
         for split in ("train", "test"):
             raw = urllib.request.urlopen(BASE + split + ".csv", timeout=60).read().decode()
             rows = list(csv.DictReader(io.StringIO(raw)))
-            out["X" + split] = np.array([d.vector for d in nlp.pipe([r["text"] for r in rows], batch_size=256)])
+            out["X" + split] = emb([r["text"] for r in rows])
             out["y" + split] = np.array([r["category"] for r in rows])
         np.savez(cache, **out)
     z = np.load(cache)
@@ -107,7 +135,7 @@ def run(seed, Xtr, ytr, Xte, yte, cap, final=True, verbose=False):
     meta = {}
     cols = {cap_: ColonyClassifier(max_cells=9000, epochs=2, budget_frac=cap_) for cap_ in (cap,)}
     colony = cols[cap]
-    mlp_ft, mlp_rp = SoftmaxMLP(300, 77, seed=seed), SoftmaxMLP(300, 77, seed=seed)
+    mlp_ft, mlp_rp = SoftmaxMLP(Xtr.shape[1], 77, seed=seed), SoftmaxMLP(Xtr.shape[1], 77, seed=seed)
     buf_x, buf_y = [], []
     seen, store_x, store_y = [], [], []
     for t in tasks:
@@ -137,9 +165,11 @@ def run(seed, Xtr, ytr, Xte, yte, cap, final=True, verbose=False):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--seeds", type=int, default=3); a = ap.parse_args()
-    Xtr, ytr, Xte, yte = load()
-    print(f"{len(Xtr)} train / {len(Xte)} test sentences, 77 intents, 300-number embeddings\n")
+    ap = argparse.ArgumentParser(); ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--encoder", default="spacy", help="spacy (word vectors) or minilm (sentence encoder)")
+    a = ap.parse_args()
+    Xtr, ytr, Xte, yte = load(a.encoder)
+    print(f"{len(Xtr)} train / {len(Xte)} test sentences, 77 intents, {Xtr.shape[1]}-number embeddings ({a.encoder})\n")
     print("choosing the per-task cell cap on validation sentences (seed 0, test set not used):")
     scores = {}
     for cap in (None, 0.5, 0.25):
