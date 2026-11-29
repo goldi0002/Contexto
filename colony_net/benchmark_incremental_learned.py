@@ -3,7 +3,7 @@
 Same protocol as benchmark_incremental_mnist.py (tasks {0,1}..{8,9}, N_TASK=2500 train images per
 task, single head over all seen classes, official test set, 3 seeds, same MLP/kNN baselines), but the
 colony runs on learned patch features instead of blur+cosine+PCA30:
-  PatchDictionary (growth + k-means, k=6, K=100) or ColonyPatches, alpha=1.0, max-pool 3x3,
+  PatchDictionary (growth + k-means, k=6, K=100), alpha=1.0, max-pool 3x3,
   cosine, PCA50, cosine.
 The dictionary and the PCA are fitted on task-1 training images ONLY (optionally plus a small
 number of stored extra images, see --extra) and then frozen: honest incremental protocol.
@@ -25,7 +25,6 @@ import metrics as M
 import mnist
 from colony import Colony
 from learned_patches import PatchDictionary
-from colony_patches import ColonyPatches
 import benchmark_incremental_mnist as B
 
 TASKS, N_TASK, N_VAL, EPOCHS = B.TASKS, B.N_TASK, B.N_VAL, B.EPOCHS
@@ -48,10 +47,7 @@ def prepare(seed, feat="pd", extra=0, K=100, pca=50):
         fit_idx = tr[0]
         if extra:
             fit_idx = np.concatenate([fit_idx] + [tr[k][:extra] for k in range(1, 5)])
-        if feat == "pd":
-            d = PatchDictionary(k=6, K=K, grid=3, mode="growth", pool="max", alpha=1.0, seed=seed).fit(Xall[fit_idx])
-        else:
-            d = ColonyPatches(k=6, K=K, grid=3, pool="max", alpha=1.0, seed=seed).fit(Xall[fit_idx])
+        d = PatchDictionary(k=6, K=K, grid=3, mode="growth", pool="max", alpha=1.0, seed=seed).fit(Xall[fit_idx])
         L = d.encode(Xall[fit_idx])
         p = M.PCA(pca, 0.0).fit(M.cosine(L))
         f = lambda X: M.cosine(p(M.cosine(d.encode(X))))
