@@ -68,3 +68,30 @@ pooling), and a small CNN would solve it too. I did not compare against a CNN.
 The selection step only keeps features that are individually predictive, so it
 cannot find features that matter only in combination (for example XOR of two
 motifs). Only tested on synthetic binary sequences.
+
+## Real data: handwritten digits (`benchmark_digits.py`)
+
+1797 real 8x8 digit images (public scikit-learn copy of the UCI dataset, in
+`data/`). Split 1000 train / 300 validation / 497 test. Settings were chosen on
+the validation split; the test split was scored once.
+
+| method | test accuracy | time |
+|---|---|---|
+| kNN (k=5) | 0.986 | instant |
+| backprop MLP | 0.958 | 8 s |
+| flat colony (64 pixels) | 0.956 | 52 s |
+| layered colony (3x3 patches) | 0.897 | 53 s |
+
+**What this shows.**
+- The flat colony matches a small backprop network on real images, but is much
+  slower and is beaten by plain kNN.
+- The layered colony is *worse* than the flat one here. Layering helped on the
+  motif task because a pattern's presence anywhere was the signal. For digits,
+  position matters, and max-pooling over positions throws that away. Selecting
+  features by ANOVA and using fixed 3x3 patches is a poor fit.
+- Layers are not automatically better; they help only when the structure of
+  the data matches what the layers assume.
+- Training is slow (about 50 s) because every cell is checked for every sample
+  in pure Python, and the flat colony hit its 800-cell cap.
+
+Single run, one split, one seed.
