@@ -16,11 +16,14 @@ def knn_accuracy(Xtr, Ytr, Xte, Yte, k=5):
         import numpy as np
     except ImportError:
         return sum(knn_predict(Xtr, Ytr, x, k) == y for x, y in zip(Xte, Yte)) / len(Xte)
-    A, B = np.asarray(Xtr, float), np.asarray(Xte, float)
-    d2 = (B * B).sum(1)[:, None] - 2 * B @ A.T + (A * A).sum(1)[None, :]
-    near = np.argsort(d2, axis=1)[:, :k]
+    A, B = np.asarray(Xtr, np.float32), np.asarray(Xte, np.float32)
     yt = np.asarray(Ytr)
-    pred = [Counter(yt[row].tolist()).most_common(1)[0][0] for row in near]
+    pred = []
+    for i in range(0, len(B), 500):  # chunked so big datasets fit in memory
+        Bc = B[i:i + 500]
+        d2 = (Bc * Bc).sum(1)[:, None] - 2 * Bc @ A.T + (A * A).sum(1)[None, :]
+        near = np.argpartition(d2, k, axis=1)[:, :k]
+        pred += [Counter(yt[row].tolist()).most_common(1)[0][0] for row in near]
     return float(np.mean(np.asarray(pred) == np.asarray(Yte)))
 
 
@@ -44,14 +47,19 @@ class MLP:
             acts.append(np.tanh(z) if i < len(self.W) - 1 else z)
         return acts
 
-    def fit(self, X, Y, steps=3000, lr=0.01):
+    def fit(self, X, Y, steps=3000, lr=0.01, batch=None):
         np = self.np
-        X, Y = np.array(X), np.array(Y)
-        onehot = np.eye(self.n_classes)[Y]
+        X, Y = np.array(X, dtype=float), np.array(Y)
+        Xall, Yall = X, Y
+        rng = np.random.default_rng(0)
         params = self.W + self.b
         m = [np.zeros_like(p) for p in params]
         v = [np.zeros_like(p) for p in params]
         for t in range(1, steps + 1):
+            if batch:
+                pick = rng.integers(0, len(Xall), batch)
+                X, Y = Xall[pick], Yall[pick]
+            onehot = np.eye(self.n_classes)[Y]
             acts = self._forward(X)
             logits = acts[-1]
             p = np.exp(logits - logits.max(1, keepdims=True))

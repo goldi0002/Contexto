@@ -67,16 +67,18 @@ def patches(seq, w):
 class LayeredColony:
     def __init__(self, window=5, min_support=0.03, purity=0.95, seed=0, patcher=None,
                  sensor=None, head=None, present=0.5, max_features=None,
-                 selection="purity", regions=None):
+                 selection="purity", regions=None, sensor_images=None):
         """patcher: function turning one input into a list of local patches
         (default: sliding window of `window` over a 1-D sequence).
         regions: list of lists of patch indices to pool over separately
         (default: one region containing every patch).
         max_features: if set, keep only the best features up to this many.
-        selection: "purity" or "anova" (see module docstring)."""
+        selection: "purity" or "anova" (see module docstring).
+        sensor_images: train the sensor on patches from only this many random
+        inputs (default: all). Saves time on big datasets."""
         self.w, self.min_support, self.purity = window, min_support, purity
         self.patcher = patcher or (lambda s: patches(s, window))
-        self.regions = regions
+        self.regions, self.sensor_images = regions, sensor_images
         self.present, self.max_features, self.selection = present, max_features, selection
         self.sensor = sensor or Sensor()
         self.head = head or Colony(seed=seed)
@@ -93,8 +95,11 @@ class LayeredColony:
         return np.stack([A[idx].max(0) for idx in self._regions(len(P))], axis=1).ravel()
 
     def fit(self, seqs, labels, epochs=10):
-        self.sensor.fit([p for s in seqs for p in self.patcher(s)])
-        F = np.array([self.pooled(s) for s in seqs])
+        pool = range(len(seqs))
+        if self.sensor_images and self.sensor_images < len(seqs):
+            pool = np.random.default_rng(0).choice(len(seqs), self.sensor_images, replace=False)
+        self.sensor.fit(np.concatenate([np.asarray(self.patcher(seqs[i]), dtype=float) for i in pool]))
+        F = np.array([self.pooled(s) for s in seqs], dtype=np.float32)
         y = np.asarray(labels)
         self.fallback = Counter(labels).most_common(1)[0][0]
         if self.selection == "anova":

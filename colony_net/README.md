@@ -107,3 +107,34 @@ operation. Accuracy is unchanged. Wall-clock time:
 | layered colony on digits | 53 s | 3 s |
 | checkerboard (8% noise) | 1.5 s | 0.5 s |
 | motif task, layered | 1.1 s | 0.3 s |
+
+## MNIST (`benchmark_mnist.py`)
+
+70,000 real 28x28 handwritten digits, downloaded on first run into `data/mnist/`
+(git-ignored). Settings were tuned on a 10,000-image slice with a separate
+2,000-image validation split; the official 10,000-image test set was scored once.
+Final run: 50,000 training images.
+
+| method | test accuracy | train time |
+|---|---|---|
+| backprop MLP (784-128-128-10) | 0.978 | 24 s |
+| kNN (k=5) | 0.968 | none |
+| layered colony (5x5 patches, 2x2 regions) | 0.891 | 170 s |
+| flat colony (raw pixels) | 0.860 | 252 s |
+
+**Honest reading.**
+- At this scale the colonies are clearly worse than both baselines: about 9 and
+  12 points below the backprop network. They do not scale well to 784-dimensional
+  images.
+- The layered design still helps: +3 points over the flat colony and faster to
+  train, because its decision cells work on 300 features instead of 784 pixels.
+- Both hit the 8,000-cell cap. More cells would likely help but cost more time.
+- Euclidean distance on raw pixels is a weak measure for images; that is the
+  main limitation, as noted earlier.
+- Tuning was light (about 14 configurations on a small slice). A larger sensor
+  radius collapsed the sensor to a single cell (accuracy 0.12-0.24), so the
+  sensor's radius matters a lot.
+
+Also in this round: the birth step now uses cached cell norms instead of copying
+all enemy cells, making training about 5x faster on 784-dimensional data. Accuracy
+on the earlier benchmarks is unchanged.

@@ -35,7 +35,7 @@ class Colony:
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
         self.rng = random.Random(seed)
         self.n = 0
-        self.C = self.R = self.Y = self.E = self.H = None
+        self.C = self.R = self.Y = self.E = self.H = self.N2 = None
 
     # ---- storage ----------------------------------------------------------
     def _alloc(self, dim):
@@ -45,10 +45,12 @@ class Colony:
         self.Y = np.zeros(cap, dtype=np.int64)
         self.E = np.zeros(cap)
         self.H = np.zeros(cap, dtype=np.int64)
+        self.N2 = np.zeros(cap)  # cached squared length of each center
 
     def _add(self, c, r, y, e=1.0):
         i = self.n
         self.C[i], self.R[i], self.Y[i], self.E[i], self.H[i] = c, r, y, e, 0
+        self.N2[i] = float(self.C[i] @ self.C[i])
         self.n += 1
 
     @property
@@ -61,7 +63,7 @@ class Colony:
     def _activations(self, X):
         """Matrix (samples x cells) of how strongly each cell fires."""
         C, R = self.C[:self.n], self.R[:self.n]
-        d2 = (X * X).sum(1)[:, None] - 2 * X @ C.T + (C * C).sum(1)[None, :]
+        d2 = (X * X).sum(1)[:, None] - 2 * X @ C.T + self.N2[:self.n][None, :]
         return np.exp(-np.maximum(d2, 0.0) / (2 * R * R)[None, :])
 
     def predict_many(self, X, floor=0.02):
@@ -95,11 +97,12 @@ class Colony:
     # ---- learning ---------------------------------------------------------
     def _birth(self, x, y):
         r = self.r0
-        enemies = np.nonzero(self.Y[:self.n] != y)[0]
-        if len(enemies):
-            d = np.sqrt(((self.C[enemies] - x) ** 2).sum(1).min())
-            r = min(r, d * 0.5)
-        if self.n < self.max_cells:
+        n = self.n
+        enemy = self.Y[:n] != y
+        if enemy.any():
+            d2 = self.N2[:n] - 2 * (self.C[:n] @ x) + x @ x
+            r = min(r, float(np.sqrt(max(d2[enemy].min(), 0.0))) * 0.5)
+        if n < self.max_cells:
             self._add(x, max(r, self.r_min), y)
 
     def learn(self, x, y):
@@ -121,6 +124,7 @@ class Colony:
                     own_best = float(ao.max())
                     self.E[io] += self.gain * ao
                     self.C[io] += (self.pull * ao)[:, None] * (x - self.C[io])
+                    self.N2[io] = (self.C[io] ** 2).sum(1)
                 if len(ie):
                     self.E[ie] -= self.pain * ae
                     self.R[ie] = np.maximum(self.r_min, self.R[ie] * (1 - self.shrink * ae))
@@ -138,7 +142,7 @@ class Colony:
         self.E[:n][played] *= self.decay
         alive = ~(played & (self.E[:n] < 0))
         k = int(alive.sum())
-        for arr in (self.C, self.R, self.Y, self.E):
+        for arr in (self.C, self.R, self.Y, self.E, self.N2):
             arr[:k] = arr[:n][alive]
         self.H[:] = 0
         self.n = k
@@ -149,6 +153,7 @@ class Colony:
                 jitter = np.array([self.rng.gauss(0, self.R[i] * 0.5) for _ in range(self.C.shape[1])])
                 twin = self.C[i] - jitter
                 self.C[i] += jitter
+                self.N2[i] = float(self.C[i] @ self.C[i])
                 self._add(twin, self.R[i], self.Y[i], self.E[i])
 
     def fit(self, X, Y, epochs=15, log=None):
