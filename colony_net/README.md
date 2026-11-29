@@ -21,7 +21,7 @@ Details are in the docstring of `colony.py`.
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
 | `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py`, `benchmark_continual.py` | the benchmarks |
-| `test_*.py` | 23 tests |
+| `test_*.py` | 24 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -300,12 +300,43 @@ samples lie between a cell and a neighbouring cell of the same class. Old classe
 - On 'together' and streaming the new options change little (0.753 and 0.708 averages, kNN
   0.772 and 0.704). On 10,000 MNIST images the spacing cap costs nothing (test 0.962 without, 0.964 with either spacing source, 0.965 with protect + power + spacing); I have not re-run the toy problems.
 
-**Class-incremental MNIST** (`benchmark_incremental_mnist.py`, five tasks of two digits, 3 seeds;
-numbers from a subagent run that I have not re-run). The colony beats a fine-tuned MLP
-(average 0.71 to 0.83 against 0.44), but not a replay MLP with 200 stored images (0.91) or kNN
-(0.985). Rehearsal lifts old-class retention early (0.12 to 0.92 on the first task) but its final accuracy
-(0.57) is below the no-rehearsal variants (0.62 to 0.70), since pretend samples come from cells that are
-already degraded. The sensor-data gains do not carry over to MNIST.
+**Class-incremental MNIST** (`benchmark_incremental_mnist.py`, `benchmark_incremental_fix.py`,
+`benchmark_incremental_learned.py`; five tasks of two digits, 2,500 training images per task, single head over all
+seen classes, official test set, 3 seeds). My first attempt (hand-built features, rehearsal) was weak: average
+0.83, final 0.57. Two causes were found and fixed:
+
+1. **A new class flooded the colony with thousands of tiny cells** that ate old territory. The new option
+   `fit(..., max_new_cells=b)` caps the cells a task may add; `Colony(decision_power=0)` (nearest centre wins)
+   and optional `exemplars=m` (m real samples per class kept and replayed) go with it.
+2. **Learned patch features** (dictionary + PCA fitted on the first task only, then frozen) separate the classes far
+   better, together with the spacing cap.
+
+Test accuracy on all seen classes; average over the five tasks, final (after task 5), memory:
+
+| method | average | final | memory |
+|---|---|---|---|
+| MLP, fine-tuned only | 0.443 | 0.190 | n/a |
+| MLP + replay of 200 stored images | 0.906 | 0.785 | 200 images |
+| kNN on blur+PCA30, all images | 0.985 | 0.965 | 12,500 images |
+| colony, old setup (hand-built features, rehearsal) | 0.826 | 0.567 | |
+| colony, hand-built features, cap 350 cells per task, 20 stored images per class | 0.961 | 0.918 | 1,750 cells + 200 images |
+| colony, learned features + spacing | 0.981 | 0.957 | 9,700 cells + 400 raw samples |
+| colony, learned features + spacing + cap 700 cells per task | 0.979 | 0.952 | 3,500 cells + 400 raw samples |
+
+The first two colony rows and the kNN row are the subagents' 3-seed numbers (first row of the cap also re-run
+by me on seeds 10-12: 0.961 and 0.918). The two learned-feature rows are from my re-run on seeds 10-12, which nothing was
+tuned on: learned + spacing 0.980 / 0.955 (8,774 cells); with a cap of 350 per task 0.974 / 0.943 (1,750 cells);
+with cap 700 0.979 / 0.952 (3,500 cells). The cap in the table is the one setting I chose on a held-out check; I did not tune it separately
+for each seed.
+
+What this means. The colony now keeps old classes well when digits arrive in pairs: first-task digits are
+still recognised at about 0.98 at the end. It beats the replay MLP by a wide margin and is within 1-2 points of kNN. The
+memory claim needs care: a cell holds 51 numbers (centre plus radius), so 3,500 cells is about 180k numbers against
+375k for kNN's 12,500 stored images, a bit under half; the 9,700-cell version stores more numbers than kNN.
+Rehearsal from pretend samples adds almost nothing once the cap and spacing are in place. Caveats: the colony rows
+use 1 epoch per task (2 epochs caused the cell count to explode without a cap); the per-task cap assumes tasks of
+similar size; the dictionary was learned on digits 0 and 1 only and MNIST patches are generic, so a different data
+domain may need a re-fit; and one benchmark (MNIST in pairs) does not make a general claim.
 
 What the subagents found that did not work: a radius floor from own-class evidence (no
 useful gain) and support-weighted consolidation (it helped sensor data but cost 1 point

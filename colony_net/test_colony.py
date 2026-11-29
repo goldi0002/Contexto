@@ -1,3 +1,4 @@
+import numpy as np
 import datasets as D
 from colony import Colony
 
@@ -117,3 +118,15 @@ def test_rehearsal_with_interpolation_runs_and_adds_samples_between_cells():
     c.fit([a for a, _ in B], [b for _, b in B], epochs=4, rehearse=1.0, rehearse_scale=1.0, rehearse_mix=0.7)
     assert {cell.y for cell in c.cells} == {0, 1, 2}
     assert c.accuracy([a for a, _ in A], [b for _, b in A]) > 0.8
+
+
+def test_max_new_cells_limits_births_per_fit_and_exemplars_are_kept():
+    rng = np.random.default_rng(0)
+    X1 = rng.normal(size=(300, 4)) + 3.0
+    X2 = rng.normal(size=(300, 4)) - 3.0
+    c = Colony(r0=0.3, r_min=0.02, max_cells=500, vote_k=1, exemplars=5)
+    c.fit(X1, [0] * 300, epochs=2, max_new_cells=20)
+    n1 = c.n
+    c.fit(X2, [1] * 300, epochs=2, max_new_cells=20)
+    assert n1 <= 20 and c.n - n1 <= 20
+    assert set(c._mem) == {0, 1} and all(len(v) == 5 for v in c._mem.values())
