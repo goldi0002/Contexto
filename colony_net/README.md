@@ -61,6 +61,11 @@ max response over a 3x3 grid, then cosine + PCA50. The dictionary takes about 7 
 With 50,000 images the colony reaches 0.975 (hand-built features: 0.968-0.972), and kNN on the same learned
 features reaches 0.984, so the colony stays below kNN.
 
+Two more accuracy ideas were tried on MNIST by subagents (not re-run by me, code not kept):
+- **Several patch sizes together** (4x4 + 6x6 + 10x10): 0.9768 against 0.9741 for 6x6 alone at 10,000 images (mean of 3 subsets), 0.9764 against 0.9742 at 50,000. Most of that comes from using one larger patch, not from combining sizes. Within noise.
+- **Shifted copies of the digits:** no gain (the features are already shift-tolerant) and 4x more cells. **Testing on 9 shifted copies and averaging** gives about +0.3 to +0.4 points (0.9759 against 0.9721 at 10,000 images, 0.9757 against 0.9725 at 50,000), but makes each query 9x slower, which works against the speed goal.
+- Neither closes the gap to kNN on the same features (0.984 at 50,000 images; the colony stays near 0.976).
+
 ### Sensors / time series (five small UCR/UEA datasets)
 
 Learned 1-D patch features (windows of 8-16 steps, all channels, max-pooled) lift the all-classes-together
