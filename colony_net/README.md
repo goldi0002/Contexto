@@ -14,12 +14,13 @@ Details are in the docstring of `colony.py`.
 |---|---|
 | `colony.py` | the colony (birth, contact, mitosis, death, decision rule) |
 | `layered.py` | two stacked colonies: a sensor colony that learns local patterns, region pooling, feature selection, then a decision colony |
+| `fast.py` | `FastColony`: groups cells into regions so a query is routed to a few regions and compares with only the cells inside |
 | `subspace.py` | cells that cover a small flat patch (a center plus learned directions of variation) instead of a point |
 | `metrics.py` | distance measures as input transforms: blur, cosine, PCA |
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
-| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py` | the benchmarks |
-| `test_*.py` | 12 tests |
+| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py` | the benchmarks |
+| `test_*.py` | 13 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -90,6 +91,35 @@ were removed.
 **Takeaway.** Cells that capture local structure shine when the data really lies
 along low-dimensional curves (spirals). On MNIST in a 30-number feature space,
 storing more simple cells beats storing fewer complicated ones.
+
+## Fast colony (`fast.py`, `benchmark_fast.py`)
+
+A trained colony answers a query by comparing it with *every* cell, though almost
+all are nowhere near it. `FastColony` groups the cells into about sqrt(n) regions
+(k-means over the cell centers). A query is routed to its `probe` closest regions
+and compared only with the cells inside, then the strongest cell decides.
+
+MNIST, 20,000-cell colony, full 10,000-image test set, one query at a time on one CPU:
+
+| method | test accuracy | same answer as exhaustive | ms / query | speedup |
+|---|---|---|---|---|
+| exhaustive (every cell) | 0.9679 | - | 0.830 | 1x |
+| fast, probe 1 | 0.9432 | 95.1% | 0.024 | 35x |
+| fast, probe 3 | 0.9648 | 98.4% | 0.029 | 29x |
+| **fast, probe 5** | **0.9674** | 99.1% | 0.038 | **22x** |
+| fast, probe 8 | 0.9686 | 99.6% | 0.051 | 16x |
+
+So probing 5 of 141 regions keeps accuracy within 0.05 points of the exhaustive
+answer while being 22x faster. Probing too few regions (1) loses 2.5 points.
+
+Caveats: speed is measured in plain numpy on one machine, and the speedup is
+for one-at-a-time queries; the exhaustive version uses fast matrix code when
+queries arrive in big batches (about 1.5x faster than one at a time here, so
+the gap is smaller there). Storing the centers as 8-bit integers was also tried; it
+saved memory but was slower in numpy, so it was removed. A first version of this
+file had a bug (it ignored the query's own length, which matters because every
+cell's distance is divided by its own radius); the benchmark caught it as
+accuracy that got worse when more regions were probed.
 
 ## Honest conclusion
 
