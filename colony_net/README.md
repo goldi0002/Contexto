@@ -21,7 +21,7 @@ Details are in the docstring of `colony.py`.
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
 | `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py`, `benchmark_continual.py` | the benchmarks |
-| `test_*.py` | 21 tests |
+| `test_*.py` | 22 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -311,6 +311,39 @@ What the subagents found that did not work: a radius floor from own-class eviden
 useful gain) and support-weighted consolidation (it helped sensor data but cost 1 point
 on MNIST at the setting tried, and its threshold depends on data scale). Rehearsal
 settings were tuned on seeds 100-109 and then confirmed on 200-209 above.
+
+## Learned features (`learned_patches.py`, `benchmark_learned_patches.py`)
+
+The colony's MNIST accuracy used to rest on a hand-built distance (blur + cosine + PCA).
+Three subagents tried to replace it with learned features, with no backprop. Everything was
+tuned on a validation split (images 50,000-52,000) and scored on the official test set; training
+set of 10,000 images, `Colony(max_cells=5000, vote_k=1)`.
+
+| features | dimension | test |
+|---|---|---|
+| raw pixels + cosine + PCA30 (nothing learned or hand-tuned except PCA) | 30 | 0.961 |
+| hand-built blur + cosine + PCA30 | 30 | 0.962 |
+| colony-driven linear metric (pull toward own cell, push from enemy cell) | 30 | 0.963 (tie) |
+| LDA, per-class subspaces, Fisher pixel weights | 9-80 | 0.898-0.953 (worse) |
+| two-level hierarchy of patch cells (partial run, validation only) | 150 | at most 0.917 (worse) |
+| **learned patch detectors + PCA50** | 50 | **0.973** |
+
+**Learned patch detectors.** 150,000 random 6x6 patches are normalised and whitened (statistics only).
+Colony-style growth makes 100 detectors (a patch nobody matches is born as a new detector, otherwise the
+winner drifts toward it), then 15 rounds of k-means refine them. An image is encoded as every
+detector's response at every position, max-pooled over a 3x3 grid, then cosine + PCA50.
+The dictionary takes about 7 s to learn.
+
+I re-ran the final setting myself on two other random training subsets (no retuning, same
+radii as the subagent's validation choice): learned patches 0.974 and 0.973 against hand-built
+0.963 and 0.964, so the gain is about 1 point and not noise on one split. The subagent's own
+run gave 0.973 against 0.962.
+
+Caveats: the gain is about 1 point, one dataset (MNIST at 10,000 training images), and
+not yet tried with more training data or on the sensor datasets. The detectors are learned by
+competitive learning and k-means, not by the colony's own energy rules; the 'growth'
+step is the only colony-style part. The hierarchy and colony-driven-metric code was
+not kept: the first did not beat the baseline and the second only tied it.
 
 ## Honest conclusion
 
