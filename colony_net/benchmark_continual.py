@@ -1,6 +1,6 @@
 """Forgetting-reduction options for the colony, on real sensor data.
 
-For each option set and dataset (10 random seeds, 100-109, not used for tuning):
+For each option set and dataset (10 random seeds, 200-209, never used for tuning):
   later    accuracy on the first half of the classes after learning ONLY the other
            half (judged among all classes)
   together the same model trained on all classes at once (the ceiling for 'later')
@@ -16,13 +16,16 @@ import numpy as np
 import sensors
 from colony import Colony
 
-SEEDS = range(100, 110)
+SEEDS = range(200, 210)   # never used for tuning
+# option set -> (Colony options, rehearsal amount, rehearsal spread); None = kNN reference
 CONFIGS = {
-    "baseline": {},
-    "protect": dict(protect=True),
-    "protect + power0.5": dict(protect=True, decision_power=0.5),
-    "protect + geometric0.5": dict(protect=True, geometric_shrink=0.5),
-    "protect + power + geometric": dict(protect=True, decision_power=0.5, geometric_shrink=0.5),
+    "baseline": ({}, 0.0, 1.0),
+    "protect": (dict(protect=True), 0.0, 1.0),
+    "protect + power0.5": (dict(protect=True, decision_power=0.5), 0.0, 1.0),
+    "protect + power + rehearsal": (dict(protect=True, decision_power=0.5), 1.0, 2.0),
+    "protect + power + geometric": (dict(protect=True, decision_power=0.5, geometric_shrink=0.5), 0.0, 1.0),
+    "protect + power + geo + rehearsal": (dict(protect=True, decision_power=0.5, geometric_shrink=0.5), 2.0, 2.0),
+    "kNN (keeps every sample)": None,
 }
 
 
@@ -35,16 +38,23 @@ def make(X0, cap=3000, **kw):
 
 def run(args):
     name, cname, seeds = args
-    kw = CONFIGS[cname]
+    cfg = CONFIGS[cname]
+    kw, reh, spread = cfg if cfg else ({}, 0.0, 1.0)
     X, Y, _ = sensors.load(name)
     later, together, stream = [], [], []
     for seed in seeds:
         rng = np.random.default_rng(seed)
         order = rng.permutation(len(X))
-        c, hits = make(X[order], **kw), []
-        for x, y in zip(X[order], Y[order]):
-            hits.append(c.predict(x) == y)
-            c.learn(x, y)
+        hits = []
+        if cfg is None:
+            for i in range(1, len(order)):
+                d = ((X[order[:i]] - X[order[i]]) ** 2).sum(1)
+                hits.append(Y[order[:i]][d.argmin()] == Y[order[i]])
+        else:
+            c = make(X[order], **kw)
+            for x, y in zip(X[order], Y[order]):
+                hits.append(c.predict(x) == y)
+                c.learn(x, y)
         stream.append(np.mean(hits))
         classes = rng.permutation(int(Y.max()) + 1)
         old = set(classes[:max(1, len(classes) // 2)].tolist())
@@ -54,9 +64,14 @@ def run(args):
         A, B, teA = tr[is_old[tr]], tr[~is_old[tr]], te[is_old[te]]
         if len(teA) == 0 or len(B) == 0:
             continue
+        if cfg is None:     # kNN stores every sample, so it cannot forget
+            d = ((X[teA][:, None] - X[tr][None]) ** 2).sum(2)
+            acc = float((Y[tr][d.argmin(1)] == Y[teA]).mean())
+            later.append(acc), together.append(acc)
+            continue
         c = make(X[A], **kw)
         c.fit(X[A], Y[A], epochs=3)
-        c.fit(X[B], Y[B], epochs=3)
+        c.fit(X[B], Y[B], epochs=3, rehearse=reh, rehearse_scale=spread)
         later.append(c.accuracy(X[teA], Y[teA]))
         j = make(X[tr], **kw)
         j.fit(X[tr], Y[tr], epochs=3)
@@ -68,9 +83,9 @@ if __name__ == "__main__":
     jobs = [(n, c, list(SEEDS)) for n in sensors.NAMES for c in CONFIGS]
     with ProcessPoolExecutor(4) as pool:
         res = {(n, c): (a, b, s) for n, c, a, b, s in pool.map(run, jobs)}
-    print(f"{'option set':30}" + "".join(f"{n[:14]:>16}" for n in sensors.NAMES) + f"{'average':>10}")
+    print(f"{'option set':36}" + "".join(f"{n[:14]:>16}" for n in sensors.NAMES) + f"{'average':>10}")
     for what, k in (("later", 0), ("together", 1), ("stream", 2)):
         print(f"-- {what}")
         for c in CONFIGS:
             vals = [res[(n, c)][k] for n in sensors.NAMES]
-            print(f"{c:30}" + "".join(f"{v:16.3f}" for v in vals) + f"{np.mean(vals):10.3f}")
+            print(f"{c:36}" + "".join(f"{v:16.3f}" for v in vals) + f"{np.mean(vals):10.3f}")

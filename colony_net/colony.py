@@ -24,6 +24,8 @@ Options that reduce forgetting when new classes arrive later (all off by default
   protect=True            a cell that has ever fired on its own class cannot die
   decision_power=p        with vote_k=1, rank cells by distance / radius**p instead of
                           distance / radius (p=0.5 stops big new cells beating small old ones)
+  fit(..., rehearse=m)    while learning new classes, mix in pretend samples drawn from the
+                          colony's own cells so old territory stays contested
   geometric_shrink=rho    an enemy hit sets radius <= rho * distance to the enemy sample,
                           so repeated hits do not keep shrinking a cell, and the cell is
                           only charged energy when its radius actually retreated
@@ -234,13 +236,30 @@ class Colony:
                 self._add(twin, self.R[i], self.Y[i], self.E[i])
                 self.P[self.n - 1] = self.P[i]
 
-    def fit(self, X, Y, epochs=15, log=None):
+    def fit(self, X, Y, epochs=15, log=None, rehearse=0.0, rehearse_scale=1.0):
+        """Learn from (X, Y). With rehearse > 0 the colony also dreams: before each
+        epoch it draws rehearse * len(X) pretend samples from the cells it already
+        has (a cell's center plus noise about one radius wide, labelled with the
+        cell's class) and mixes them in, so old territory stays contested while
+        new classes arrive."""
         X = np.asarray(X, dtype=float)
-        order = list(range(len(X)))
+        Y = list(Y)
+        old = None
+        if rehearse > 0 and self.n:
+            old = (self.C[:self.n].copy(), self.R[:self.n].copy(), self.Y[:self.n].copy())
+        dim = X.shape[1]
         for ep in range(epochs):
+            Xe, Ye = X, Y
+            if old is not None:
+                m = int(rehearse * len(X))
+                pick = np.random.default_rng(self.rng.randrange(2 ** 31)).integers(0, len(old[0]), m)
+                noise = np.random.default_rng(self.rng.randrange(2 ** 31)).normal(size=(m, dim))
+                Xe = np.vstack([X, old[0][pick] + noise * (old[1][pick] * rehearse_scale / np.sqrt(dim))[:, None]])
+                Ye = Y + [int(v) for v in old[2][pick]]
+            order = list(range(len(Xe)))
             self.rng.shuffle(order)
             for i in order:
-                self.learn(X[i], Y[i])
+                self.learn(Xe[i], Ye[i])
             self.end_epoch()
             if log:
                 log(ep, self)

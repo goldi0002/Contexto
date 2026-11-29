@@ -82,3 +82,16 @@ def test_forgetting_options_run_and_keep_old_classes_reasonably():
         c = Colony(max_cells=600, vote_k=1, **kw).fit(*old, epochs=10)
         c.fit([a for a, _ in B], [b for _, b in B], epochs=10)
         assert c.accuracy(*old) > 0.8
+
+
+def test_rehearsal_mixes_pretend_samples_from_old_cells_into_training():
+    import numpy as np
+    X, Y = D.spirals(n_per_arm=100, arms=3, noise=0.03)
+    A = [(x, y) for x, y in zip(X, Y) if y < 2]
+    B = [(x, y) for x, y in zip(X, Y) if y == 2]
+    c = Colony(max_cells=600, vote_k=1, protect=True).fit([a for a, _ in A], [b for _, b in A], epochs=8)
+    before = c.n
+    c.fit([a for a, _ in B], [b for _, b in B], epochs=6, rehearse=1.0, rehearse_scale=1.0)
+    assert {cell.y for cell in c.cells} == {0, 1, 2}           # old classes still present
+    assert c.n > before                                         # new class added cells
+    assert c.accuracy([a for a, _ in A], [b for _, b in A]) > 0.8

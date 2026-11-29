@@ -21,7 +21,7 @@ Details are in the docstring of `colony.py`.
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
 | `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py`, `benchmark_continual.py` | the benchmarks |
-| `test_*.py` | 18 tests |
+| `test_*.py` | 19 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -214,50 +214,72 @@ within noise.
 ## Reducing forgetting (`benchmark_continual.py`)
 
 The sensor tests showed the colony forgets old classes when new ones arrive. Four
-subagents each tried a different fix in an isolated copy of the code; I then
-rebuilt the useful parts myself and measured them on 10 fresh random seeds
-(100-109) that none of them had tuned on. Three options, all off by default:
+subagents each tried a different fix in an isolated copy of the code; I rebuilt the
+useful parts and added one more idea of my own. Everything below is measured on 10
+random seeds (200-209) that no option was tuned on. Four options, all off by default:
 
 - `protect=True`: a cell that has ever fired on its own class cannot die.
 - `decision_power=0.5` (with `vote_k=1`): rank cells by distance / radius^0.5 instead of
   distance / radius, so large new cells stop beating small old ones.
 - `geometric_shrink=0.5`: an enemy hit sets radius <= 0.5 x distance to the enemy
-  sample, so repeated hits do not keep shrinking a cell; energy is charged only
-  when the radius actually retreated.
+  sample, so repeated hits do not keep shrinking a cell; energy is charged only when
+  the radius actually retreated.
+- **Rehearsal**, `fit(..., rehearse=1.0, rehearse_scale=2.0)`: while learning new classes the
+  colony "dreams": each epoch it draws pretend samples from its existing cells (a
+  center plus noise about `rehearse_scale` radii wide, labelled with that cell's class)
+  and mixes them into training, so old territory stays contested. No old data is kept.
 
-Average over the five sensor datasets (per-dataset numbers: run the script):
+Average over the five sensor datasets (higher is better everywhere):
 
 | options | old classes after new ones | same model trained together | streaming |
 |---|---|---|---|
-| none (baseline) | 0.458 | 0.720 | 0.673 |
-| protect | 0.491 | 0.748 | 0.673 |
-| protect + power | 0.538 | 0.768 | 0.696 |
-| protect + geometric | 0.554 | 0.742 | 0.697 |
-| **protect + power + geometric** | **0.577** | 0.761 | **0.710** |
+| none (baseline) | 0.401 | 0.721 | 0.669 |
+| protect | 0.436 | 0.737 | 0.669 |
+| protect + power | 0.505 | **0.749** | 0.696 |
+| protect + power + rehearsal | 0.524 | 0.749 | 0.696 |
+| protect + power + geometric | 0.550 | 0.725 | **0.707** |
+| protect + power + geometric + rehearsal | **0.619** | 0.725 | 0.707 |
+| kNN (keeps every sample, cannot forget) | 0.744 | 0.744 | 0.702 |
 
-The old-class score rose on all five datasets, and the worst per-dataset streaming
-change was -0.6 points (ItalyPowerDemand). It narrows the forgetting gap but does not
-close it: for example GunPoint is 0.363 against 0.872 trained together.
+(Rehearsal only acts when classes arrive in sequence, so its 'together' and streaming
+columns equal the row above.) Per dataset, old classes after new ones:
 
-**Cost on ordinary batch problems:**
+| options | BasicMotions | GunPoint | PLAID | ACSF1 | ItalyPowerDemand |
+|---|---|---|---|---|---|
+| baseline | 0.520 | 0.153 | 0.452 | 0.366 | 0.512 |
+| everything incl. rehearsal | **0.711** | 0.464 | **0.587** | **0.584** | 0.748 |
+| kNN | 0.712 | 0.953 | 0.532 | 0.566 | 0.958 |
 
-| option set | MNIST 10k test | noisy toy problems |
+**Reading it.**
+- Old-class accuracy went from 0.401 to 0.619 (+22 points) and it rose on all five
+  datasets. On the three multi-class sets (BasicMotions, PLAID, ACSF1) the colony now
+  matches or slightly beats kNN, which keeps every sample; on the two-class sets
+  (GunPoint, ItalyPowerDemand) a large gap to kNN remains (0.46 vs 0.95 and 0.75 vs
+  0.96). With only two classes, the old class is gone and the boundary to the new
+  class cannot be recovered from pretend samples alone.
+- On streaming, the colony with these options (0.696-0.707) is level with kNN (0.702).
+- Test sets are small (80 to 1,096 series), so single-dataset differences of a few
+  points are noise; the averages and the consistent direction are what to trust.
+
+**Cost on ordinary batch problems** (10,000 MNIST images; 5 toy seeds):
+
+| option set | MNIST test | noisy toy problems |
 |---|---|---|
 | none | 0.962 | baseline |
 | protect + power | 0.964 | about -1 point |
 | protect + power + geometric | 0.948 | about -1.5 to -2 points |
 
-The geometric rule alone causes the MNIST drop (0.940 on its own), so there are two modes:
-- **Streaming / new classes later (recommended for sensor-like data):**
-  `Colony(vote_k=1, protect=True, decision_power=0.5)`; add `geometric_shrink=0.5` when
-  retention matters most and a ~1.5 point loss on big batch problems is acceptable.
-- **One-off batch training on a large fixed dataset:** leave all three off.
+The geometric rule alone causes the MNIST drop (0.940 on its own). So there are two modes:
+- **Streaming / new classes later (sensor-like data):**
+  `Colony(vote_k=1, protect=True, decision_power=0.5)` and `fit(..., rehearse=1.0, rehearse_scale=2.0)`
+  for the later phases; add `geometric_shrink=0.5` when retention matters most and a
+  ~1.5 point loss on big batch problems (and 2.4 points on 'together' here) is acceptable.
+- **One-off batch training on a large fixed dataset:** leave everything off.
 
-What the subagents found that did not work: a radius floor from own-class evidence
-(no useful gain), support-weighted consolidation (it helped sensor data but cost 1
-point on MNIST at the setting tried and the right threshold depends on data scale).
-Per-subagent numbers were tuned on seeds 0-9 and were more optimistic than the
-fresh-seed numbers above.
+What the subagents found that did not work: a radius floor from own-class evidence (no
+useful gain) and support-weighted consolidation (it helped sensor data but cost 1 point
+on MNIST at the setting tried, and its threshold depends on data scale). Rehearsal
+settings were tuned on seeds 100-109 and then confirmed on 200-209 above.
 
 ## Honest conclusion
 
