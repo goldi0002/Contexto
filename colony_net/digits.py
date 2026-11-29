@@ -28,3 +28,10 @@ def patches2d(img, k=3):
     """All k x k windows of a flat 8x8 image, each flattened."""
     return [[img[(r + dr) * 8 + c + dc] for dr in range(k) for dc in range(k)]
             for r in range(8 - k + 1) for c in range(8 - k + 1)]
+
+
+def grid_regions(side=6, parts=2):
+    """Split a side x side grid of patches into parts x parts blocks of indices."""
+    edges = [round(i * side / parts) for i in range(parts + 1)]
+    return [[r * side + c for r in range(edges[i], edges[i + 1]) for c in range(edges[j], edges[j + 1])]
+            for i in range(parts) for j in range(parts)]

@@ -16,104 +16,143 @@ votes for one class. Cells are born, fight over borders, split and die:
            touched stay dormant and keep their energy, so old knowledge is not
            erased when new classes arrive.
 
-Standard library only.
+Cells are stored in numpy arrays, so each sample is processed against all cells
+at once. Requires numpy.
 """
-import math
 import random
+from collections import namedtuple
 
+import numpy as np
 
-class Cell:
-    __slots__ = ("c", "r", "y", "e", "hits")
-
-    def __init__(self, c, r, y, e=1.0):
-        self.c, self.r, self.y, self.e, self.hits = list(c), r, y, e, 0
-
-
-def _sqdist(a, b):
-    return sum((p - q) ** 2 for p, q in zip(a, b))
+CellView = namedtuple("CellView", "c r y e")
 
 
 class Colony:
     def __init__(self, r0=0.25, r_min=0.02, gain=0.4, pain=0.8, pull=0.05,
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0):
-        self.cells = []
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
         self.rng = random.Random(seed)
+        self.n = 0
+        self.C = self.R = self.Y = self.E = self.H = None
+
+    # ---- storage ----------------------------------------------------------
+    def _alloc(self, dim):
+        cap = self.max_cells + 1
+        self.C = np.zeros((cap, dim))
+        self.R = np.ones(cap)
+        self.Y = np.zeros(cap, dtype=np.int64)
+        self.E = np.zeros(cap)
+        self.H = np.zeros(cap, dtype=np.int64)
+
+    def _add(self, c, r, y, e=1.0):
+        i = self.n
+        self.C[i], self.R[i], self.Y[i], self.E[i], self.H[i] = c, r, y, e, 0
+        self.n += 1
+
+    @property
+    def cells(self):
+        """Read-only snapshot of the cells (for inspection and tests)."""
+        return [CellView(self.C[i].copy(), float(self.R[i]), int(self.Y[i]), float(self.E[i]))
+                for i in range(self.n)]
 
     # ---- inference --------------------------------------------------------
-    def _fire(self, x, floor=0.02):
-        out = []
-        for cell in self.cells:
-            a = math.exp(-_sqdist(x, cell.c) / (2 * cell.r * cell.r))
-            if a >= floor:
-                out.append((cell, a))
-        return out
+    def _activations(self, X):
+        """Matrix (samples x cells) of how strongly each cell fires."""
+        C, R = self.C[:self.n], self.R[:self.n]
+        d2 = (X * X).sum(1)[:, None] - 2 * X @ C.T + (C * C).sum(1)[None, :]
+        return np.exp(-np.maximum(d2, 0.0) / (2 * R * R)[None, :])
 
-    def scores(self, x):
-        votes = {}
-        for cell, a in self._fire(x):
-            votes[cell.y] = votes.get(cell.y, 0.0) + a * max(cell.e, 0.1)
-        return votes
+    def predict_many(self, X, floor=0.02):
+        """Predicted class for each row of X (None where no cell fires)."""
+        X = np.asarray(X, dtype=float)
+        if self.n == 0:
+            return [None] * len(X)
+        A = self._activations(X)
+        A = np.where(A >= floor, A, 0.0)
+        W = A * np.maximum(self.E[:self.n], 0.1)[None, :]
+        classes = np.unique(self.Y[:self.n])
+        S = np.stack([W[:, self.Y[:self.n] == c].sum(1) for c in classes], axis=1)
+        fired = (A > 0).any(1)
+        best = classes[S.argmax(1)]
+        return [int(b) if f else None for b, f in zip(best, fired)]
 
     def predict(self, x):
-        votes = self.scores(x)
-        return max(votes, key=votes.get) if votes else None
+        return self.predict_many([x])[0]
+
+    def scores(self, x, floor=0.02):
+        if self.n == 0:
+            return {}
+        a = self._activations(np.asarray([x], dtype=float))[0]
+        idx = np.nonzero(a >= floor)[0]
+        votes = {}
+        for c in np.unique(self.Y[idx]):
+            m = idx[self.Y[idx] == c]
+            votes[int(c)] = float((a[m] * np.maximum(self.E[m], 0.1)).sum())
+        return votes
 
     # ---- learning ---------------------------------------------------------
     def _birth(self, x, y):
         r = self.r0
-        enemies = [cell for cell in self.cells if cell.y != y]
-        if enemies:
-            d = math.sqrt(min(_sqdist(x, e.c) for e in enemies))
+        enemies = np.nonzero(self.Y[:self.n] != y)[0]
+        if len(enemies):
+            d = np.sqrt(((self.C[enemies] - x) ** 2).sum(1).min())
             r = min(r, d * 0.5)
-        if len(self.cells) < self.max_cells:
-            self.cells.append(Cell(x, max(r, self.r_min), y))
+        if self.n < self.max_cells:
+            self._add(x, max(r, self.r_min), y)
 
     def learn(self, x, y):
-        fired = self._fire(x)
+        x = np.asarray(x, dtype=float)
+        if self.C is None:
+            self._alloc(len(x))
         own_best = 0.0
-        for cell, a in fired:
-            cell.hits += 1
-            if cell.y == y:
-                own_best = max(own_best, a)
-                cell.e += self.gain * a
-                cell.c = [p + self.pull * a * (q - p) for p, q in zip(cell.c, x)]
-            else:
-                cell.e -= self.pain * a
-                cell.r = max(self.r_min, cell.r * (1 - self.shrink * a))
-        votes = {}
-        for cell, a in fired:
-            votes[cell.y] = votes.get(cell.y, 0.0) + a * max(cell.e, 0.1)
-        wrong = (max(votes, key=votes.get) if votes else None) != y
+        wrong = True
+        if self.n:
+            a = self._activations(x[None, :])[0]
+            idx = np.nonzero(a >= 0.02)[0]
+            if len(idx):
+                af = a[idx]
+                self.H[idx] += 1
+                own = self.Y[idx] == y
+                io, ao = idx[own], af[own]
+                ie, ae = idx[~own], af[~own]
+                if len(io):
+                    own_best = float(ao.max())
+                    self.E[io] += self.gain * ao
+                    self.C[io] += (self.pull * ao)[:, None] * (x - self.C[io])
+                if len(ie):
+                    self.E[ie] -= self.pain * ae
+                    self.R[ie] = np.maximum(self.r_min, self.R[ie] * (1 - self.shrink * ae))
+                w = af * np.maximum(self.E[idx], 0.1)
+                classes = np.unique(self.Y[idx])
+                votes = [w[self.Y[idx] == c].sum() for c in classes]
+                wrong = classes[int(np.argmax(votes))] != y
         if wrong or own_best < 0.3:
             self._birth(x, y)
 
     def end_epoch(self):
         """Metabolism: only cells that were in play this epoch age."""
-        survivors = []
-        for cell in self.cells:
-            if cell.hits:
-                cell.e *= self.decay
-                if cell.e < 0:
-                    cell.hits = 0
-                    continue  # death
-            cell.hits = 0
-            survivors.append(cell)
-        self.cells = survivors
-        for cell in list(self.cells):  # mitosis
-            if cell.e > self.split_at and len(self.cells) < self.max_cells:
-                cell.e /= 2
-                cell.r = max(self.r_min, cell.r * 0.7)
-                twin = Cell(cell.c, cell.r, cell.y, cell.e)
-                for k in range(len(cell.c)):
-                    jitter = self.rng.gauss(0, cell.r * 0.5)
-                    cell.c[k] += jitter
-                    twin.c[k] -= jitter
-                self.cells.append(twin)
+        n = self.n
+        played = self.H[:n] > 0
+        self.E[:n][played] *= self.decay
+        alive = ~(played & (self.E[:n] < 0))
+        k = int(alive.sum())
+        for arr in (self.C, self.R, self.Y, self.E):
+            arr[:k] = arr[:n][alive]
+        self.H[:] = 0
+        self.n = k
+        for i in range(k):  # mitosis
+            if self.E[i] > self.split_at and self.n < self.max_cells:
+                self.E[i] /= 2
+                self.R[i] = max(self.r_min, self.R[i] * 0.7)
+                jitter = np.array([self.rng.gauss(0, self.R[i] * 0.5) for _ in range(self.C.shape[1])])
+                twin = self.C[i] - jitter
+                self.C[i] += jitter
+                self._add(twin, self.R[i], self.Y[i], self.E[i])
 
     def fit(self, X, Y, epochs=15, log=None):
+        X = np.asarray(X, dtype=float)
         order = list(range(len(X)))
         for ep in range(epochs):
             self.rng.shuffle(order)
@@ -125,4 +164,4 @@ class Colony:
         return self
 
     def accuracy(self, X, Y):
-        return sum(self.predict(x) == y for x, y in zip(X, Y)) / len(X)
+        return sum(p == y for p, y in zip(self.predict_many(X), Y)) / len(Y)

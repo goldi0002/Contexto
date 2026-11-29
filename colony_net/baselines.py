@@ -1,5 +1,6 @@
 """Reference classifiers to compare the colony against (honestly)."""
 import math
+from collections import Counter
 
 
 def knn_predict(Xtr, Ytr, x, k=5):
@@ -11,7 +12,16 @@ def knn_predict(Xtr, Ytr, x, k=5):
 
 
 def knn_accuracy(Xtr, Ytr, Xte, Yte, k=5):
-    return sum(knn_predict(Xtr, Ytr, x, k) == y for x, y in zip(Xte, Yte)) / len(Xte)
+    try:
+        import numpy as np
+    except ImportError:
+        return sum(knn_predict(Xtr, Ytr, x, k) == y for x, y in zip(Xte, Yte)) / len(Xte)
+    A, B = np.asarray(Xtr, float), np.asarray(Xte, float)
+    d2 = (B * B).sum(1)[:, None] - 2 * B @ A.T + (A * A).sum(1)[None, :]
+    near = np.argsort(d2, axis=1)[:, :k]
+    yt = np.asarray(Ytr)
+    pred = [Counter(yt[row].tolist()).most_common(1)[0][0] for row in near]
+    return float(np.mean(np.asarray(pred) == np.asarray(Yte)))
 
 
 class MLP:

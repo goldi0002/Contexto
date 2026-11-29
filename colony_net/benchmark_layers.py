@@ -13,7 +13,7 @@ print(f"Train {len(Xtr)} / test {len(Xte)} sequences. Chance = 0.333\n")
 t = time.time()
 lc = LayeredColony().fit(Xtr, Ytr)
 print(f"layered colony : {lc.accuracy(Xte, Yte):.3f}   ({time.time()-t:.1f}s, "
-      f"{len(lc.sensor.cells)} sensor cells -> {len(lc.keep)} survived)")
+      f"{lc.sensor.n} sensor cells -> {len(lc.keep)} survived)")
 print("  surviving patterns:", [''.join(str(round(v)) for v in p) for p in lc.discovered()])
 flat = Colony(r0=2.0, r_min=0.3, max_cells=600).fit(Xtr, Ytr, epochs=15)
 print(f"flat colony    (radius tuned for 20 dims): {flat.accuracy(Xte, Yte):.3f}")

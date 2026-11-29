@@ -10,8 +10,8 @@ rules: **birth, contact, mitosis, death**.
     python3 benchmark.py     # compares with kNN and a normal backprop network
     python3 -m pytest -q
 
-Core code is standard library only. The backprop baseline needs numpy and is
-skipped if numpy is missing.
+Needs numpy (`pip install -r requirements.txt`). Cells are stored in numpy
+arrays so each sample is compared with all cells at once.
 
 ## Results (test accuracy, one run, seed fixed)
 
@@ -78,20 +78,32 @@ the validation split; the test split was scored once.
 | method | test accuracy | time |
 |---|---|---|
 | kNN (k=5) | 0.986 | instant |
-| backprop MLP | 0.958 | 8 s |
-| flat colony (64 pixels) | 0.956 | 52 s |
-| layered colony (3x3 patches) | 0.897 | 53 s |
+| backprop MLP | 0.958 | 6 s |
+| flat colony (64 pixels) | 0.956 | 2 s |
+| layered colony, region pooling (3x3 regions) | 0.954 | 3 s |
+| layered colony, whole-image pooling | 0.913 | 3 s |
 
 **What this shows.**
-- The flat colony matches a small backprop network on real images, but is much
-  slower and is beaten by plain kNN.
-- The layered colony is *worse* than the flat one here. Layering helped on the
-  motif task because a pattern's presence anywhere was the signal. For digits,
-  position matters, and max-pooling over positions throws that away. Selecting
-  features by ANOVA and using fixed 3x3 patches is a poor fit.
-- Layers are not automatically better; they help only when the structure of
-  the data matches what the layers assume.
-- Training is slow (about 50 s) because every cell is checked for every sample
-  in pure Python, and the flat colony hit its 800-cell cap.
+- Pooling over the whole image throws away *where* a pattern occurs, which
+  matters for digits. Pooling inside a 3x3 grid of regions keeps that and lifts
+  the layered colony from 0.913 to 0.954, level with the flat colony and the
+  backprop network.
+- kNN still wins on this small, easy dataset.
+- The motif task needs the opposite (one region = "anywhere"). The `regions`
+  option covers both.
+- The settings grid on validation showed the same trend: 1 region about 0.90-0.92,
+  4 regions about 0.95-0.96, 9 regions about 0.93-0.97.
 
 Single run, one split, one seed.
+
+## Speed
+
+Cells now live in numpy arrays and each sample is compared with all cells in one
+operation. Accuracy is unchanged. Wall-clock time:
+
+| job | before | after |
+|---|---|---|
+| flat colony on digits (800 cells) | 52 s | 2 s |
+| layered colony on digits | 53 s | 3 s |
+| checkerboard (8% noise) | 1.5 s | 0.5 s |
+| motif task, layered | 1.1 s | 0.3 s |

@@ -1,47 +1,62 @@
 """Layered colony: two stacked colonies with a selection step between them.
 
-Layer 1 (sensor colony, unsupervised): slides a small window over a sequence
-and grows cells that recognise the local patterns it sees. One cell is born for
+Layer 1 (sensor colony, unsupervised): slides a small window over the input and
+grows cells that recognise the local patterns it sees. One cell is born for
 every pattern that no existing cell recognises, and the winning cell drifts
 toward what it sees. The same cells are reused at every position, so a pattern
-is recognised wherever it appears. A sequence is described by how strongly
-each cell fired anywhere in it ("did pattern k occur?").
+is recognised wherever it appears. The input is then described by how strongly
+each cell fired inside each *region* (max-pooling). One region covering the
+whole input says "did the pattern occur anywhere?"; several regions also keep
+a coarse idea of where it occurred.
 
-Selection (death by uselessness): a sensor cell survives only if it is common
-enough to matter and its presence almost always goes with a single class.
-Cells that fire equally in every class are noise and die.
+Selection (death by uselessness): only features whose activation differs
+between classes survive ("purity": its presence almost always goes with one
+class; "anova": between-class variance over within-class variance).
 
 Layer 2 (decision colony, supervised): the ordinary Colony from colony.py,
-now working on the short list of surviving features instead of raw input.
+working on the short list of surviving features instead of raw input.
 
-Standard library only.
+Requires numpy.
 """
-import math
 from collections import Counter
 
-from colony import Cell, Colony, _sqdist
+import numpy as np
+
+from colony import Colony
 
 
 class Sensor:
-    def __init__(self, r=0.5, novelty=0.5, drift=0.05, max_cells=128):
-        self.cells, self.r, self.novelty = [], r, novelty
-        self.drift, self.max_cells = drift, max_cells
+    """Unsupervised colony of pattern-recognising cells (vectorised)."""
 
-    def _act(self, cell, p):
-        return math.exp(-_sqdist(p, cell.c) / (2 * self.r * self.r))
+    def __init__(self, r=0.5, novelty=0.5, drift=0.05, max_cells=128):
+        self.r, self.novelty, self.drift, self.max_cells = r, novelty, drift, max_cells
+        self.C = None
+        self.n = 0
+
+    @property
+    def centers(self):
+        return self.C[:self.n]
+
+    def activations(self, P):
+        """(patches x cells) activations for a matrix of patches."""
+        C = self.centers
+        d2 = (P * P).sum(1)[:, None] - 2 * P @ C.T + (C * C).sum(1)[None, :]
+        return np.exp(-np.maximum(d2, 0.0) / (2 * self.r * self.r))
 
     def fit(self, patches, epochs=2):
+        P = np.asarray(patches, dtype=float)
+        if self.C is None:
+            self.C = np.zeros((self.max_cells, P.shape[1]))
         for _ in range(epochs):
-            for p in patches:
-                best, ba = None, 0.0
-                for cell in self.cells:
-                    a = self._act(cell, p)
-                    if a > ba:
-                        best, ba = cell, a
-                if best is None or (ba < self.novelty and len(self.cells) < self.max_cells):
-                    self.cells.append(Cell(p, self.r, -1))
-                else:
-                    best.c = [x + self.drift * (q - x) for x, q in zip(best.c, p)]
+            for p in P:
+                if self.n:
+                    a = self.activations(p[None, :])[0]
+                    j = int(a.argmax())
+                    if a[j] >= self.novelty or self.n >= self.max_cells:
+                        self.C[j] += self.drift * (p - self.C[j])
+                        continue
+                self.C[self.n] = p
+                self.n += 1
         return self
 
 
@@ -51,77 +66,89 @@ def patches(seq, w):
 
 class LayeredColony:
     def __init__(self, window=5, min_support=0.03, purity=0.95, seed=0, patcher=None,
-                 sensor=None, head=None, present=0.5, max_features=None, selection="purity"):
+                 sensor=None, head=None, present=0.5, max_features=None,
+                 selection="purity", regions=None):
         """patcher: function turning one input into a list of local patches
         (default: sliding window of `window` over a 1-D sequence).
-        max_features: if set, keep only the best cells up to this many.
-        selection: "purity" (presence goes with one class) or "anova" (activation
-        differs between classes; works when every pattern appears in every class)."""
+        regions: list of lists of patch indices to pool over separately
+        (default: one region containing every patch).
+        max_features: if set, keep only the best features up to this many.
+        selection: "purity" or "anova" (see module docstring)."""
         self.w, self.min_support, self.purity = window, min_support, purity
         self.patcher = patcher or (lambda s: patches(s, window))
+        self.regions = regions
         self.present, self.max_features, self.selection = present, max_features, selection
         self.sensor = sensor or Sensor()
         self.head = head or Colony(seed=seed)
         self.keep = []
         self.fallback = None
 
+    def _regions(self, n_patches):
+        return self.regions or [list(range(n_patches))]
+
     def pooled(self, seq):
-        ps = self.patcher(seq)
-        return [max(self.sensor._act(c, p) for p in ps) for c in self.sensor.cells]
+        """Feature vector: cell k in region r is at index k * n_regions + r."""
+        P = np.asarray(self.patcher(seq), dtype=float)
+        A = self.sensor.activations(P)
+        return np.stack([A[idx].max(0) for idx in self._regions(len(P))], axis=1).ravel()
 
     def fit(self, seqs, labels, epochs=10):
         self.sensor.fit([p for s in seqs for p in self.patcher(s)])
-        F = [self.pooled(s) for s in seqs]
-        n = len(seqs)
+        F = np.array([self.pooled(s) for s in seqs])
+        y = np.asarray(labels)
         self.fallback = Counter(labels).most_common(1)[0][0]
         if self.selection == "anova":
-            self._select_anova(F, labels)
-            return self._fit_head(F, labels, epochs)
+            self.keep = self._select_anova(F, y)
+        else:
+            self.keep = self._select_purity(F, y)
+        if self.keep:
+            self.head.fit(F[:, self.keep], labels, epochs=epochs)
+        return self
+
+    def _select_purity(self, F, y):
+        n = len(y)
         scored = []
-        for k in range(len(self.sensor.cells)):
-            present = [y for f, y in zip(F, labels) if f[k] > self.present]
+        for k in range(F.shape[1]):
+            present = y[F[:, k] > self.present]
             if len(present) >= max(5, self.min_support * n):
-                top = Counter(present).most_common(1)[0][1] / len(present)
+                top = Counter(present.tolist()).most_common(1)[0][1] / len(present)
                 if top >= self.purity:
                     scored.append((top, k))
         scored.sort(reverse=True)
         if self.max_features:
             scored = scored[:self.max_features]
-        self.keep = sorted(k for _, k in scored)
-        return self._fit_head(F, labels, epochs)
+        return sorted(k for _, k in scored)
 
-    def _select_anova(self, F, labels):
-        """Rank cells by between-class / within-class variance of their activation."""
-        classes = sorted(set(labels))
-        ranked = []
-        for k in range(len(self.sensor.cells)):
-            col = [f[k] for f in F]
-            mean = sum(col) / len(col)
-            between = within = 0.0
-            for c in classes:
-                v = [x for x, y in zip(col, labels) if y == c]
-                m = sum(v) / len(v)
-                between += len(v) * (m - mean) ** 2
-                within += sum((x - m) ** 2 for x in v)
-            ranked.append((between / (within + 1e-9), k))
-        ranked.sort(reverse=True)
-        self.keep = sorted(k for _, k in ranked[:self.max_features or len(ranked)])
+    def _select_anova(self, F, y):
+        """Rank features by between-class / within-class variance."""
+        mean = F.mean(0)
+        between = np.zeros(F.shape[1])
+        within = np.zeros(F.shape[1])
+        for c in np.unique(y):
+            Fc = F[y == c]
+            m = Fc.mean(0)
+            between += len(Fc) * (m - mean) ** 2
+            within += ((Fc - m) ** 2).sum(0)
+        order = np.argsort(-(between / (within + 1e-9)))
+        return sorted(order[:self.max_features or F.shape[1]].tolist())
 
-    def _fit_head(self, F, labels, epochs):
-        if self.keep:
-            self.head.fit([[f[k] for k in self.keep] for f in F], labels, epochs=epochs)
-        return self
+    def _features(self, seqs):
+        return np.array([self.pooled(s) for s in seqs])[:, self.keep]
+
+    def predict_many(self, seqs):
+        if not self.keep:
+            return [self.fallback] * len(seqs)
+        out = self.head.predict_many(self._features(seqs))
+        return [self.fallback if o is None else o for o in out]
 
     def predict(self, seq):
-        if not self.keep:
-            return self.fallback
-        f = self.pooled(seq)
-        out = self.head.predict([f[k] for k in self.keep])
-        return self.fallback if out is None else out
+        return self.predict_many([seq])[0]
 
     def accuracy(self, seqs, labels):
-        return sum(self.predict(s) == y for s, y in zip(seqs, labels)) / len(seqs)
+        return sum(p == y for p, y in zip(self.predict_many(seqs), labels)) / len(labels)
 
     def discovered(self):
-        """The patterns of the surviving sensor cells, rounded to bits."""
-        return [[round(v, 2) for v in self.sensor.cells[k].c] for k in self.keep]
+        """Patterns of the surviving sensor cells (one per kept feature's cell)."""
+        r = len(self._regions(0)) if self.regions is None else len(self.regions)
+        cells = sorted({k // r for k in self.keep})
+        return [[round(float(v), 2) for v in self.sensor.centers[k]] for k in cells]
