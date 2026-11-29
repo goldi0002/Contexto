@@ -14,11 +14,12 @@ Details are in the docstring of `colony.py`.
 |---|---|
 | `colony.py` | the colony (birth, contact, mitosis, death, decision rule) |
 | `layered.py` | two stacked colonies: a sensor colony that learns local patterns, region pooling, feature selection, then a decision colony |
+| `subspace.py` | cells that cover a small flat patch (a center plus learned directions of variation) instead of a point |
 | `metrics.py` | distance measures as input transforms: blur, cosine, PCA |
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
-| `benchmark.py`, `benchmark_mnist.py` | the two benchmarks |
-| `test_*.py` | 10 tests |
+| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py` | the benchmarks |
+| `test_*.py` | 12 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -59,6 +60,36 @@ What moved the colony from 0.86 to 0.97:
 - **Number of cells**: more always helped, up to roughly one cell per training image.
 
 What did not work: a per-cell learned distance (no gain, 4x slower).
+
+## Subspace cells (`subspace.py`, `benchmark_subspace.py`)
+
+Idea: a point cell needs hundreds of copies to cover all the ways a digit can
+slant or thicken. A subspace cell learns a few directions of variation around its
+center and measures distance to that flat patch, so one cell covers a whole family.
+
+**Where it worked:** 2-D spirals. Each cell becomes a short line segment tracing
+the arm: 41 cells instead of 265, same accuracy (1.000).
+
+**Where it did not pay off: MNIST.** Subspace cells are better *per cell*, but each
+stores 9x more numbers (center plus 8 directions), so the fair comparison is equal
+memory. Test accuracy, blur+cosine+PCA30 distance:
+
+| training images | memory (numbers stored) | point colony | subspace colony | kNN |
+|---|---|---|---|---|
+| 10,000 | 135,000 | **0.961** (4,500 cells) | 0.953 (500 cells) | 0.966 (300,000) |
+| 10,000 | 270,000 | 0.956 (9,000 cells) | **0.959** (1,000 cells) | |
+| 50,000 | 405,000 | **0.964** (13,500 cells) | 0.958 (1,500 cells) | 0.976 (1,500,000) |
+| 50,000 | 1,080,000 | **0.972** (36,000 cells) | 0.965 (4,000 cells) | |
+
+At equal memory the point colony is as good or better, and it is much faster to
+train and query. Things that did not help: a "sleep" step that rebuilds cells
+from the samples they own (worse), evicting weak cells when the cap is full
+(much worse), and choosing directions that avoid enemy classes (no gain). They
+were removed.
+
+**Takeaway.** Cells that capture local structure shine when the data really lies
+along low-dimensional curves (spirals). On MNIST in a 30-number feature space,
+storing more simple cells beats storing fewer complicated ones.
 
 ## Honest conclusion
 
