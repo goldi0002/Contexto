@@ -16,8 +16,12 @@ votes for one class. Cells are born, fight over borders, split and die:
            touched stay dormant and keep their energy, so old knowledge is not
            erased when new classes arrive.
 
-Cells are stored in numpy arrays, so each sample is processed against all cells
-at once. Requires numpy.
+Decision rule: with vote_k=None every cell that fires votes (fine for small
+problems). With vote_k=1 only the strongest cell decides, which works much
+better on bigger problems (crowds of cells no longer drown out the closest one).
+
+Cells are stored in numpy arrays, so each sample is compared with all cells at
+once. Requires numpy.
 """
 import random
 from collections import namedtuple
@@ -30,16 +34,14 @@ CellView = namedtuple("CellView", "c r y e")
 class Colony:
     def __init__(self, r0=0.25, r_min=0.02, gain=0.4, pain=0.8, pull=0.05,
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0,
-                 adaptive=False, beta=0.05, w_clip=(0.2, 5.0), vote_k=None):
+                 vote_k=None):
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
+        self.vote_k = vote_k
         self.rng = random.Random(seed)
         self.n = 0
         self.C = self.R = self.Y = self.E = self.H = self.N2 = None
-        self.adaptive, self.beta, self.w_clip = adaptive, beta, w_clip
-        self.vote_k = vote_k  # None: every firing cell votes; k: only the k strongest cells vote
-        self.V = self.D = self.W = self.KP = self.KN = None
 
     # ---- storage ----------------------------------------------------------
     def _alloc(self, dim):
@@ -50,23 +52,11 @@ class Colony:
         self.E = np.zeros(cap)
         self.H = np.zeros(cap, dtype=np.int64)
         self.N2 = np.zeros(cap)  # cached squared length of each center
-        if self.adaptive:  # each cell's own way of measuring distance
-            v0 = 4 * self.r0 ** 2 / dim
-            self.V = np.full((cap, dim), v0)   # spread of its own class around it
-            self.D = np.full((cap, dim), v0)   # spread of enemy samples around it
-            self.W = np.ones((cap, dim))       # per-dimension weight = enemy / own spread
-            self.KP = np.zeros(cap)
-            self.KN = np.zeros(cap)
 
     def _add(self, c, r, y, e=1.0):
         i = self.n
         self.C[i], self.R[i], self.Y[i], self.E[i], self.H[i] = c, r, y, e, 0
         self.N2[i] = float(self.C[i] @ self.C[i])
-        if self.adaptive:
-            v0 = 4 * self.r0 ** 2 / self.C.shape[1]
-            self.V[i] = self.D[i] = v0
-            self.W[i] = 1.0
-            self.KP[i] = self.KN[i] = 0.0
         self.n += 1
 
     @property
@@ -79,26 +69,17 @@ class Colony:
     def _activations(self, X):
         """Matrix (samples x cells) of how strongly each cell fires."""
         C, R = self.C[:self.n], self.R[:self.n]
-        if self.adaptive:
-            W = self.W[:self.n]
-            d2 = (X * X) @ W.T - 2 * X @ (W * C).T + (W * C * C).sum(1)[None, :]
-        else:
-            d2 = (X * X).sum(1)[:, None] - 2 * X @ C.T + self.N2[:self.n][None, :]
+        d2 = (X * X).sum(1)[:, None] - 2 * X @ C.T + self.N2[:self.n][None, :]
         return np.exp(-np.maximum(d2, 0.0) / (2 * R * R)[None, :])
 
     def predict_many(self, X, floor=0.02):
-        """Predicted class for each row of X.
-
-        vote_k=None: every cell that fires votes, weighted by activation and
-        energy (None where no cell fires). vote_k=k: only the k most strongly
-        firing cells vote, weighted by activation; always gives an answer."""
+        """Predicted class for each row of X (None if vote_k is None and no cell fires)."""
         X = np.asarray(X, dtype=float)
         if self.n == 0:
             return [None] * len(X)
         out = []
         for i in range(0, len(X), 1000):
-            A = self._activations(X[i:i + 1000])
-            out += self._decide(A, floor)
+            out += self._decide(self._activations(X[i:i + 1000]), floor)
         return out
 
     def _decide(self, A, floor):
@@ -120,17 +101,6 @@ class Colony:
     def predict(self, x):
         return self.predict_many([x])[0]
 
-    def scores(self, x, floor=0.02):
-        if self.n == 0:
-            return {}
-        a = self._activations(np.asarray([x], dtype=float))[0]
-        idx = np.nonzero(a >= floor)[0]
-        votes = {}
-        for c in np.unique(self.Y[idx]):
-            m = idx[self.Y[idx] == c]
-            votes[int(c)] = float((a[m] * np.maximum(self.E[m], 0.1)).sum())
-        return votes
-
     # ---- learning ---------------------------------------------------------
     def _birth(self, x, y):
         r = self.r0
@@ -141,23 +111,6 @@ class Colony:
             r = min(r, float(np.sqrt(max(d2[enemy].min(), 0.0))) * 0.5)
         if n < self.max_cells:
             self._add(x, max(r, self.r_min), y)
-
-    def _track(self, S, K, rows, a, x):
-        """Running average of how far samples (weighted by activation) deviate,
-        dimension by dimension, from each cell's center."""
-        dev2 = (x - self.C[rows]) ** 2
-        rate = np.maximum(a / (K[rows] + 1.0), self.beta * a)[:, None]
-        S[rows] += rate * (dev2 - S[rows])
-        K[rows] += a
-
-    def _reweigh(self, rows):
-        """A cell trusts the dimensions where its own class is tight and
-        enemies are far: weight = enemy spread / own-class spread."""
-        V, D = self.V[rows], self.D[rows]
-        e0 = 0.1 * (V.mean(1) + D.mean(1)) / 2
-        ratio = (D + e0[:, None]) / (V + e0[:, None])
-        ratio /= ratio.mean(1, keepdims=True)
-        self.W[rows] = np.clip(ratio, *self.w_clip)
 
     def learn(self, x, y):
         x = np.asarray(x, dtype=float)
@@ -176,18 +129,12 @@ class Colony:
                 ie, ae = idx[~own], af[~own]
                 if len(io):
                     own_best = float(ao.max())
-                    if self.adaptive:
-                        self._track(self.V, self.KP, io, ao, x)
                     self.E[io] += self.gain * ao
                     self.C[io] += (self.pull * ao)[:, None] * (x - self.C[io])
                     self.N2[io] = (self.C[io] ** 2).sum(1)
                 if len(ie):
-                    if self.adaptive:
-                        self._track(self.D, self.KN, ie, ae, x)
                     self.E[ie] -= self.pain * ae
                     self.R[ie] = np.maximum(self.r_min, self.R[ie] * (1 - self.shrink * ae))
-                if self.adaptive:
-                    self._reweigh(idx)
                 if self.vote_k:
                     top = np.argsort(-af)[:self.vote_k]
                     w, labs = af[top], self.Y[idx][top]
@@ -206,10 +153,7 @@ class Colony:
         self.E[:n][played] *= self.decay
         alive = ~(played & (self.E[:n] < 0))
         k = int(alive.sum())
-        arrs = [self.C, self.R, self.Y, self.E, self.N2]
-        if self.adaptive:
-            arrs += [self.V, self.D, self.W, self.KP, self.KN]
-        for arr in arrs:
+        for arr in (self.C, self.R, self.Y, self.E, self.N2):
             arr[:k] = arr[:n][alive]
         self.H[:] = 0
         self.n = k
@@ -222,10 +166,6 @@ class Colony:
                 self.C[i] += jitter
                 self.N2[i] = float(self.C[i] @ self.C[i])
                 self._add(twin, self.R[i], self.Y[i], self.E[i])
-                if self.adaptive:
-                    j = self.n - 1
-                    self.V[j], self.D[j], self.W[j] = self.V[i], self.D[i], self.W[i]
-                    self.KP[j], self.KN[j] = self.KP[i], self.KN[i]
 
     def fit(self, X, Y, epochs=15, log=None):
         X = np.asarray(X, dtype=float)

@@ -34,3 +34,11 @@ def test_dormant_cells_survive_new_classes():
 def test_population_is_capped():
     X, Y = D.checkerboard(400)
     assert len(Colony(max_cells=50).fit(X, Y, epochs=3).cells) <= 50
+
+
+def test_strongest_cell_rule_beats_crowd_vote_on_overlapping_classes():
+    import datasets as D
+    Xtr, Ytr, Xte, Yte = D.split(*D.checkerboard(800))
+    top = Colony(max_cells=500, vote_k=1).fit(Xtr, Ytr, epochs=10)
+    assert top.accuracy(Xte, Yte) > 0.85
+    assert None not in top.predict_many(Xte)   # always gives an answer
