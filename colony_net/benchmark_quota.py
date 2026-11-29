@@ -10,6 +10,7 @@ temperature) is picked on a validation split of the training set (tuning seeds 1
     python3 benchmark_quota.py tune [M list] [gate list]    # validation only
     python3 benchmark_quota.py final [M list] [gate list]   # test
 """
+import os
 import sys
 from collections import defaultdict
 import numpy as np
@@ -134,7 +135,7 @@ if __name__ == "__main__":
                     choice[k] = (g, r, np.mean(d[r]))
         if do_final:
             g = choice["colony quota"][0]
-            acc, n = table(range(5), Xtr, ytr, Xte, yte, M, g, True)
+            acc, n = table(range(int(os.environ.get("SEED0", 0)), int(os.environ.get("SEED0", 0)) + 5), Xtr, ytr, Xte, yte, M, g, True)
             print(f"TEST M={M} colony gate={g} cells={n} (5 seeds, mean +- std)")
             for k, d in acc.items():
                 r = choice[k][1]
