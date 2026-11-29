@@ -345,6 +345,34 @@ competitive learning and k-means, not by the colony's own energy rules; the 'gro
 step is the only colony-style part. The hierarchy and colony-driven-metric code was
 not kept: the first did not beat the baseline and the second only tied it.
 
+**At 50,000 MNIST training images** (20,000 cells, my own run, test set scored once per setting):
+learned patches give 0.975 at two different radius settings, against 0.968-0.972 for the
+hand-built features, so the gain shrinks from about 1 point (10,000 images) to about 0.4-0.7 points.
+kNN on the same learned features reaches 0.984, so the colony stays below kNN here.
+
+**On the sensor datasets** (`learned_patches_1d.py`, `benchmark_learned_sensors.py`): a 1-D version
+(windows of 8-16 time steps, all channels together, same growth + k-means dictionary, max-pooled over 1-4 time
+regions). Hyperparameters are chosen on a validation part carved from the training split only; 10 seeds
+(600-609), random 70/30 splits, mean accuracy. Numbers from a subagent and re-run by me with identical results.
+
+| all classes trained together | BasicMotions | GunPoint | PLAID | ACSF1 | ItalyPower | average |
+|---|---|---|---|---|---|---|
+| kNN on raw series | 0.800 | 0.940 | 0.510 | 0.605 | 0.960 | 0.763 |
+| colony, raw series | 0.779 | 0.887 | 0.540 | 0.468 | 0.962 | 0.727 |
+| colony, learned 1-D patches | 0.946 | 0.967 | 0.700 | 0.460 | 0.950 | **0.804** |
+| colony protect + power, raw | 0.775 | 0.917 | 0.564 | 0.625 | 0.964 | 0.769 |
+| colony protect + power, learned | 0.950 | 0.977 | 0.709 | 0.580 | 0.953 | **0.834** |
+
+- Big gains on BasicMotions, PLAID and GunPoint (series with motifs at varying times). No gain on
+  ACSF1 (kNN is best there) and none on ItalyPowerDemand (already at its ceiling).
+- **Old classes after new ones got worse on average** (protect + power colony): learned 0.528 against
+  raw 0.568 (kNN 0.769). It wins on BasicMotions (0.91 against 0.71) and PLAID (0.65 against 0.54) but loses badly on the
+  two-class sets (GunPoint 0.32 against 0.51, ItalyPower 0.28 against 0.50). Spacing, rehearsal and geometric shrink
+  have not been tried with learned features, so the forgetting fixes above do not yet apply to them.
+- Some chosen configurations append coarse per-channel means (`raw=8`), because patch normalisation drops absolute level.
+  BasicMotions mostly chose `raw=0` and still gained, but I did not run an ablation without it for the other sets.
+- The 24 configurations tried per dataset are a random subset of 504, and validation sets are small (17 series on BasicMotions), so selection is noisy.
+
 ## Honest conclusion
 
 The colony is not a standard neural network, and not a better one. It is closest to
