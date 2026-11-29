@@ -21,7 +21,7 @@ Details are in the docstring of `colony.py`.
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
 | `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py`, `benchmark_continual.py` | the benchmarks |
-| `test_*.py` | 22 tests |
+| `test_*.py` | 23 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -398,6 +398,21 @@ in 'together' (about 7 points). Geometric shrink hurt learned features, and spac
 kept) was unreliable, so the recipe keeps the small ring of raw samples. Growing the dictionary when new classes
 arrive did not help: the new classes' short patches are matched about as well by the old dictionary, so growth only
 adds detectors for rare patches and their noise outweighs the benefit (average 0.54 against 0.57 frozen).
+
+**Colony-native feature learning** (`colony_patches.py`, `benchmark_colony_patches.py`). The dictionary above used
+k-means rounds after the colony-style births. `ColonyPatches` removes k-means: patches stream past once, a
+patch nobody matches is born as a detector (energy 2), the winner drifts toward it and gains energy, every
+detector slowly loses energy so idle ones die, high-energy detectors with spread-out wins split, and the top
+runners-up lose a little energy. No labels and no batch refinement. On MNIST at 10,000 images (K=100, same
+encoding and colony as above) a subagent measured test 0.9739 (mean of 3 dictionary seeds) against 0.9729 for growth
++ k-means; I re-ran it on two other training subsets: 0.9723 and 0.9741 against 0.973 and 0.9741. So it is a tie,
+and the feature learner now follows the colony's own rules. Honest details:
+- Births plus drift alone (no energy, death or splitting) are just as good, so the colony-style extras here
+  do not add accuracy; they cost nothing either. It takes about 17 s instead of 2 s.
+- Using the image labels did not help: a detector whose energy depended on how class-pure its firing was
+  could be pruned to about 70 detectors at the same accuracy, but accuracy did not rise; splitting hurt; class-conditional
+  drift gave no gain. The class information sits in the combination of detectors, not in single ones. That code
+  was not kept.
 
 ## Honest conclusion
 
