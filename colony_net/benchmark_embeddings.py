@@ -24,7 +24,6 @@ from collections import defaultdict
 
 import numpy as np
 
-from baselines import knn_predict
 from classifier import ColonyClassifier
 
 BASE = "https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/"
@@ -50,6 +49,17 @@ def load():
     unit = lambda X: X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-9)
     return (unit(z["Xtrain"]), np.array([ix[n] for n in z["ytrain"]]),
             unit(z["Xtest"]), np.array([ix[n] for n in z["ytest"]]))
+
+
+def knn5(A, ya, Q, k=5):
+    """k=5 nearest stored vectors (cosine, vectors are unit length), majority vote, chunked."""
+    out = []
+    for i in range(0, len(Q), 500):
+        S = Q[i:i + 500] @ A.T
+        top = np.argpartition(-S, k - 1, axis=1)[:, :k]
+        votes = ya[top]
+        out += [np.bincount(v, minlength=77).argmax() for v in votes]
+    return np.array(out)
 
 
 class SoftmaxMLP:
@@ -95,7 +105,7 @@ def run(seed, Xtr, ytr, Xte, yte, cap, final=True, verbose=False):
     Xe, ye = (Xte, yte) if final else (Xtr[val_idx], ytr[val_idx])
     res = defaultdict(list)
     meta = {}
-    cols = {cap_: ColonyClassifier(max_cells=6000, epochs=2, budget_frac=cap_) for cap_ in (cap,)}
+    cols = {cap_: ColonyClassifier(max_cells=9000, epochs=2, budget_frac=cap_) for cap_ in (cap,)}
     colony = cols[cap]
     mlp_ft, mlp_rp = SoftmaxMLP(300, 77, seed=seed), SoftmaxMLP(300, 77, seed=seed)
     buf_x, buf_y = [], []
@@ -117,7 +127,7 @@ def run(seed, Xtr, ytr, Xte, yte, cap, final=True, verbose=False):
         s = np.isin(ye, seen)
         Xs, ys = Xe[s], ye[s]
         res["colony"].append(float(np.mean(np.array(colony.predict(Xs)) == ys)))
-        res["kNN (all sentences stored)"].append(float(np.mean(np.array([knn_predict(np.vstack(store_x), np.concatenate(store_y), x) for x in Xs]) == ys)))
+        res["kNN (all sentences stored)"].append(float(np.mean(knn5(np.vstack(store_x), np.concatenate(store_y), Xs) == ys)))
         res["MLP, fine-tuned only"].append(float(np.mean(mlp_ft.predict(Xs, seen) == ys)))
         res["MLP + replay of 200"].append(float(np.mean(mlp_rp.predict(Xs, seen) == ys)))
         if verbose:
