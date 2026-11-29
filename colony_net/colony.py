@@ -59,7 +59,8 @@ class Colony:
                  vote_k=None, route=False, probe=5, route_min=1500,
                  protect=False, decision_power=1.0, geometric_shrink=None,
                  spacing=None, spacing_source='samples', spacing_k=40, spacing_min_cells=30,
-                 exemplars=0, exemplar_rep=1):
+                 exemplars=0, exemplar_rep=1, quota=False, quota_gate=1.0):
+        self.quota, self.quota_gate = quota, quota_gate
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
@@ -220,8 +221,71 @@ class Colony:
         parts.append(np.arange(self._built, self.n))
         return np.concatenate(parts)
 
+    # ---- quota placement: online k-means inside the colony (opt-in, quota=True) ----
+    # max_cells is split equally between the classes seen so far. A sample is absorbed by its
+    # nearest same-class cell (centre moves 1/count, E = count, R = rms spread of absorbed samples)
+    # or, if that costs more than merging the class's closest pair of cells (Ward cost, times
+    # quota_gate), the closest pair is merged and the sample becomes a new cell. When a class
+    # arrives, every class above the new quota merges its closest pairs down to it.
+    def _merge_closest(self, idx):
+        """Merge the cheapest (Ward cost) pair among cells idx; returns the surviving row."""
+        Cm, Em = self.C[idx], self.E[idx]
+        sq = (Cm * Cm).sum(1)
+        cost = np.maximum(sq[:, None] - 2 * Cm @ Cm.T + sq[None], 0) * (Em[:, None] * Em[None] / (Em[:, None] + Em[None]))
+        np.fill_diagonal(cost, np.inf)
+        return self._merge_pair(idx, cost)
+
+    def _merge_pair(self, idx, cost):
+        a, b = np.unravel_index(int(cost.argmin()), cost.shape)
+        i, j = idx[a], idx[b]
+        ni, nj = self.E[i], self.E[j]
+        c = (ni * self.C[i] + nj * self.C[j]) / (ni + nj)
+        v = (ni * (self.R[i] ** 2 + ((self.C[i] - c) ** 2).sum()) + nj * (self.R[j] ** 2 + ((self.C[j] - c) ** 2).sum())) / (ni + nj)
+        self.C[i], self.E[i], self.R[i] = c, ni + nj, max(np.sqrt(v), self.r_min)
+        self.N2[i] = float(c @ c)
+        last = self.n - 1                      # delete row j by moving the last row into it
+        if j != last:
+            for arr in (self.C, self.R, self.Y, self.E, self.N2, self.P):
+                arr[j] = arr[last]
+        self.n -= 1
+        return i if i != last else j
+
+    def _learn_quota(self, x, y):
+        if self.C is None:
+            self._alloc(len(x))
+        known = set(int(v) for v in self.Y[:self.n])
+        if y not in known:                     # new class: shrink the others to the new equal quota
+            q = max(1, self.max_cells // (len(known) + 1))
+            for c in known:
+                idx = np.nonzero(self.Y[:self.n] == c)[0]
+                while len(idx) > q:
+                    self._merge_closest(idx)
+                    idx = np.nonzero(self.Y[:self.n] == c)[0]
+            known.add(int(y))
+        q = max(1, self.max_cells // len(known))
+        mine = np.nonzero(self.Y[:self.n] == y)[0]
+        if len(mine) < q and self.n < self.max_cells:
+            return self._add(x, self.r_min, y, e=1.0)
+        Cm, Em = self.C[mine], self.E[mine]
+        d2 = ((Cm - x) ** 2).sum(1)
+        a = int(d2.argmin())
+        if len(mine) > 1:
+            sq = (Cm * Cm).sum(1)
+            cost = np.maximum(sq[:, None] - 2 * Cm @ Cm.T + sq[None], 0) * (Em[:, None] * Em[None] / (Em[:, None] + Em[None]))
+            np.fill_diagonal(cost, np.inf)
+            if Em[a] / (Em[a] + 1) * d2[a] > self.quota_gate * cost.min():
+                self._merge_pair(mine, cost)
+                return self._add(x, self.r_min, y, e=1.0)
+        i, n1 = mine[a], self.E[mine[a]] + 1
+        self.R[i] = max(np.sqrt((self.E[i] * self.R[i] ** 2 + d2[a] * self.E[i] / n1) / n1), self.r_min)
+        self.C[i] += (x - self.C[i]) / n1
+        self.E[i] = n1
+        self.N2[i] = float(self.C[i] @ self.C[i])
+
     def learn(self, x, y, _real=True):
         x = np.asarray(x, dtype=float)
+        if self.quota:
+            return self._learn_quota(x, int(y))
         if self.spacing is not None and self.spacing_source in ('samples', 'auto') and _real:
             self._remember(x, y)
         if self.C is None:
@@ -273,6 +337,8 @@ class Colony:
     def end_epoch(self):
         """Metabolism: only cells that were in play this epoch age."""
         n = self.n
+        if self.quota:
+            return
         played = self.H[:n] > 0
         self.E[:n][played] *= self.decay
         dying = played & (self.E[:n] < 0)
