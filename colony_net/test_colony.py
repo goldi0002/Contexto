@@ -1,0 +1,36 @@
+import datasets as D
+from colony import Colony
+
+
+def test_untrained_colony_has_no_opinion():
+    assert Colony().predict([0.1, 0.2]) is None
+
+
+def test_learns_two_spirals():
+    Xtr, Ytr, Xte, Yte = D.split(*D.spirals(noise=0.03))
+    c = Colony().fit(Xtr, Ytr, epochs=15)
+    assert c.accuracy(Xte, Yte) > 0.95
+
+
+def test_births_respect_enemy_borders():
+    c = Colony(r0=0.5)
+    c.learn([0.0, 0.0], 0)
+    c.learn([0.2, 0.0], 1)
+    newborn = [cell for cell in c.cells if cell.y == 1][0]
+    assert newborn.r <= 0.1 + 1e-9
+
+
+def test_dormant_cells_survive_new_classes():
+    X, Y = D.spirals(n_per_arm=150, arms=3, noise=0.03)
+    A = [(x, y) for x, y in zip(X, Y) if y < 2]
+    B = [(x, y) for x, y in zip(X, Y) if y == 2]
+    c = Colony(max_cells=600).fit([a for a, _ in A], [b for _, b in A], epochs=12)
+    before = c.accuracy([a for a, _ in A], [b for _, b in A])
+    c.fit([a for a, _ in B], [b for _, b in B], epochs=12)
+    after = c.accuracy([a for a, _ in A], [b for _, b in A])
+    assert after > before - 0.1
+
+
+def test_population_is_capped():
+    X, Y = D.checkerboard(400)
+    assert len(Colony(max_cells=50).fit(X, Y, epochs=3).cells) <= 50
