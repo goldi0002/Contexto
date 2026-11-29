@@ -12,7 +12,7 @@ A config is a string  b<frac>_p<power>_e<exemplars>_s<0|1>_r<0|1>  (any part may
      (applied to every phase, also the first; together: frac x all train series)
   p  decision_power (0 = nearest centre, 0.5 = the old default)
   e  exemplars per class
-  s  spacing=0.5 (samples)
+  s  spacing=0.5 (s1: from a ring of raw samples, s2: from the class's own cell centres, no raw samples)
   r  rehearsal (rehearse=2, scale=2, mix=0.7)
 'ref' = b0_p0.5_e0_s1_r1 = the previous best 'later' recipe.
 
@@ -52,6 +52,12 @@ def make(F0, d, cap=3000):
     kw = dict(protect=True, decision_power=d["p"], exemplars=int(d["e"]))
     if d["s"]:
         kw["spacing"] = 0.5
+        if d["s"] == 2:                      # s2: spacing from the class's own cell centres only, no raw samples kept
+            kw["spacing_source"] = "cells"
+        if d["s"] == 3:                      # s3: ring of raw samples only until the class has 30 cells, then cells only
+            kw["spacing_source"] = "auto"
+        if d["s"] == 4:                      # s4: same with 150 cells
+            kw["spacing_source"] = "auto"; kw["spacing_min_cells"] = 150
     return Colony(r0=RF * med, r_min=0.12 * RF * med, max_cells=cap, vote_k=1, **kw)
 
 

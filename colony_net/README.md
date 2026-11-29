@@ -58,7 +58,7 @@ at the end with 3,421 cells (0.999, 0.991, 0.980, 0.979 after the first four pai
 | `route=True` | fast training: only nearby cells are examined (3-4x faster, same accuracy) |
 | `protect`, `decision_power=0.5` | a cell that ever fired on its class cannot die; large cells win less often |
 | `geometric_shrink=0.5` | an enemy hit sets radius <= 0.5 x distance to the enemy |
-| `spacing=0.5` | caps a new cell's radius at half the class's own sample spacing (keeps a ring of 40 recent real samples per class) |
+| `spacing=0.5` | caps a new cell's radius at half the class's own sample spacing (`spacing_source='auto'`, the `ColonyClassifier` default: a class uses a ring of up to 40 recent real samples only until it has 30 cells, then measures spacing from its own cell centres and drops the ring; `'samples'` keeps the ring always) |
 | `fit(..., rehearse=, rehearse_scale=, rehearse_mix=)` | "dreaming": pretend samples drawn from existing cells, optionally between neighbouring cells |
 | `fit(..., max_new_cells=b)` | at most b cells added per fit, so a new class cannot flood the colony |
 | `exemplars=m` | keep m real samples per class and replay them in later fits |
@@ -149,7 +149,7 @@ One dataset, three class orders. The MiniLM run needs `onnxruntime`, `tokenizers
 ## Honest limits
 
 - Not better than kNN anywhere I measured; 0.5-1 point behind on MNIST.
-- The best forgetting results keep a small ring of raw samples per class (spacing). Spacing from cell centres alone was unreliable.
+- Spacing needs a ring of raw samples only at the start of a class. Once a class has 30 cells it measures itself from its cells and the ring is dropped ('auto'). On learned MNIST features and Banking77 this matched or slightly beat the always-on ring (MNIST class-incremental, 3 seeds, avg .983-.985 / final .961-.965 vs .979-.983 / .955-.958; Banking77 MiniLM .940/.906 with 80 raw vectors left vs .940/.903 with 3,080). On sensor series with few cells per class it costs about 1 point on average (later 0.787 vs 0.794 on learned+raw8, 0.784 vs 0.796 on raw; ItalyPowerDemand drops most); `spacing_min_cells=150` recovers it. Pure cells-only (no ring from the start) failed on sensors (GunPoint later .42 vs .92).
 - Tested on MNIST and five small sensor datasets only. The dictionary was fitted on the first digits and frozen; another domain may need a refit. No GPU or large-scale test.
 - The toy-problem benchmark was not re-run with the newest options (defaults unchanged: `benchmark.py` still gives its original numbers).
 - Several figures come from subagent runs and were re-run on other seeds with slightly lower numbers (0.3-2 points), so treat the second decimal as noise.

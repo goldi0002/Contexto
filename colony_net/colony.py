@@ -58,7 +58,7 @@ class Colony:
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0,
                  vote_k=None, route=False, probe=5, route_min=1500,
                  protect=False, decision_power=1.0, geometric_shrink=None,
-                 spacing=None, spacing_source='samples', spacing_k=40,
+                 spacing=None, spacing_source='samples', spacing_k=40, spacing_min_cells=30,
                  exemplars=0, exemplar_rep=1):
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
@@ -66,9 +66,11 @@ class Colony:
         self.vote_k = vote_k
         self.protect, self.decision_power, self.geometric_shrink = protect, decision_power, geometric_shrink
         self.spacing, self.spacing_source, self.spacing_k = spacing, spacing_source, spacing_k
+        self.spacing_min_cells = spacing_min_cells
         self.exemplars, self.exemplar_rep = exemplars, exemplar_rep
         self._mem = {}         # class -> stored real exemplars (exemplars>0)
         self._seen = {}        # class -> ring of its most recent real samples (spacing_source='samples')
+        self._grad = set()     # classes (spacing_source='auto') that no longer need a ring
         self._cell_gap = {}    # class -> (births at last estimate, estimated spacing) (spacing_source='cells')
         self.route, self.probe, self.route_min = route, probe, route_min  # fast training (see learn)
         self._G = None
@@ -159,6 +161,8 @@ class Colony:
             self._add(x, max(r, self.r_min), y)
 
     def _remember(self, x, y):
+        if int(y) in self._grad:
+            return
         ring = self._seen.setdefault(int(y), [])
         ring.append(x.copy())
         if len(ring) > self.spacing_k:
@@ -167,7 +171,13 @@ class Colony:
     def _spacing_cap(self, y):
         """spacing x the median nearest-neighbour distance within the class (infinite
         until the class has 6 samples or cells to measure)."""
-        if self.spacing_source == 'samples':
+        use_ring = self.spacing_source == 'samples'
+        if self.spacing_source == 'auto':       # a class measures itself from its cells once it has enough of them
+            use_ring = int((self.Y[:self.n] == y).sum()) < self.spacing_min_cells
+            if not use_ring:
+                self._seen.pop(int(y), None)    # the ring of raw samples is no longer needed
+                self._grad.add(int(y))
+        if use_ring:
             pts = np.array(self._seen.get(int(y), []))
         else:
             mine = np.nonzero(self.Y[:self.n] == y)[0]
@@ -183,7 +193,7 @@ class Colony:
         d2 = np.maximum(sq[:, None] - 2 * pts @ pts.T + sq[None, :], 0.0)
         np.fill_diagonal(d2, np.inf)
         gap = self.spacing * float(np.median(np.sqrt(d2.min(1))))
-        if self.spacing_source != 'samples':
+        if not use_ring:
             self._cell_gap[int(y)] = (len(mine), gap)
         return gap
 
@@ -212,7 +222,7 @@ class Colony:
 
     def learn(self, x, y, _real=True):
         x = np.asarray(x, dtype=float)
-        if self.spacing is not None and self.spacing_source == 'samples' and _real:
+        if self.spacing is not None and self.spacing_source in ('samples', 'auto') and _real:
             self._remember(x, y)
         if self.C is None:
             self._alloc(len(x))

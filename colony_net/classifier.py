@@ -44,7 +44,7 @@ class ColonyClassifier:
         d = np.sqrt(np.maximum(((first[:, None] - first[None]) ** 2).sum(-1), 0))
         med = float(np.median(d[np.triu_indices(len(first), 1)])) if len(first) > 1 else 1.0
         r0 = self.radius_factor * med
-        kw = dict(vote_k=1, protect=True, decision_power=0.5, spacing=0.5, route=True)
+        kw = dict(vote_k=1, protect=True, decision_power=0.5, spacing=0.5, spacing_source='auto', route=True)
         kw.update(self.opts)
         return Colony(r0=r0, r_min=0.12 * r0, max_cells=self.max_cells, seed=self.seed,
                       exemplars=self.exemplars, **kw)
@@ -111,7 +111,7 @@ class ColonyClassifier:
         self.classes_ = list(z["classes"])
         n, dim = len(z["C"]), z["C"].shape[1]
         c = Colony(r0=float(z["r0"]), r_min=float(z["r_min"]), max_cells=self.max_cells, vote_k=1, protect=True,
-                   decision_power=0.5, spacing=0.5, route=True, seed=self.seed)
+                   decision_power=0.5, spacing=0.5, spacing_source='auto', route=True, seed=self.seed)
         c._alloc(dim)
         for name in ("C", "R", "Y", "E", "P", "H"):
             getattr(c, name)[:n] = z[name]
