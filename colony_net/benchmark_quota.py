@@ -120,7 +120,7 @@ def table(seeds, Xtr, ytr, Xte, yte, M, gate, final):
 
 if __name__ == "__main__":
     # tune: rule per method (and gate for the colony) on validation seeds 100-102; final: test seeds 0-4 with those choices
-    Xtr, ytr, Xte, yte = B.load("minilm")
+    Xtr, ytr, Xte, yte = B.load(os.environ.get("ENC", "minilm"))
     Ms = [int(m) for m in sys.argv[1].split(",")]
     gates = [float(g) for g in sys.argv[2].split(",")]
     do_final = len(sys.argv) > 3 and sys.argv[3] == "final"
