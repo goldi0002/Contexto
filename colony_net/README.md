@@ -19,8 +19,8 @@ Details are in the docstring of `colony.py`.
 | `metrics.py` | distance measures as input transforms: blur, cosine, PCA |
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
-| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py` | the benchmarks |
-| `test_*.py` | 13 tests |
+| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py` | the benchmarks |
+| `test_*.py` | 14 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -120,6 +120,28 @@ saved memory but was slower in numpy, so it was removed. A first version of this
 file had a bug (it ignored the query's own length, which matters because every
 cell's distance is divided by its own radius); the benchmark caught it as
 accuracy that got worse when more regions were probed.
+
+## Faster training (`Colony(route=True)`, `benchmark_training.py`)
+
+The same routing idea speeds up learning. A region index over the cells (rebuilt
+as the colony grows) lets each training sample be compared only with cells in its
+closest `probe` regions plus the cells born since the last rebuild, instead of
+with every cell. Same 20,000-cell colony, 50,000 MNIST training images, 3 epochs:
+
+| training | val acc | test acc | time | speedup |
+|---|---|---|---|---|
+| exhaustive | 0.9685 | 0.9679 | 111 s | 1x |
+| routed, probe 5 | 0.9735 | 0.9659 | 34 s | 3.2x |
+| routed, probe 3 | 0.9715 | 0.9681 | 28 s | 4.0x |
+
+Accuracy is unchanged within run-to-run noise (differences of 0.2 points either way).
+Caveats: the approximation can miss a far-away enemy cell when sizing a newborn
+cell's territory; wall-clock time depends on the machine (an earlier exhaustive run
+took 70 s); the remaining time is mostly Python overhead per sample, so a compiled
+or batched implementation could go further.
+
+Together with `FastColony` for queries, both training and answering now avoid
+looking at cells that are nowhere near the sample.
 
 ## Honest conclusion
 

@@ -28,17 +28,21 @@ from collections import namedtuple
 
 import numpy as np
 
+from fast import _kmeans
+
 CellView = namedtuple("CellView", "c r y e")
 
 
 class Colony:
     def __init__(self, r0=0.25, r_min=0.02, gain=0.4, pain=0.8, pull=0.05,
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0,
-                 vote_k=None):
+                 vote_k=None, route=False, probe=5, route_min=1500):
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
         self.vote_k = vote_k
+        self.route, self.probe, self.route_min = route, probe, route_min  # fast training (see learn)
+        self._G = None
         self.rng = random.Random(seed)
         self.n = 0
         self.C = self.R = self.Y = self.E = self.H = self.N2 = None
@@ -102,15 +106,39 @@ class Colony:
         return self.predict_many([x])[0]
 
     # ---- learning ---------------------------------------------------------
-    def _birth(self, x, y):
+    def _birth(self, x, y, cand=None):
         r = self.r0
         n = self.n
-        enemy = self.Y[:n] != y
+        rows = np.arange(n) if cand is None else cand
+        enemy = self.Y[rows] != y
         if enemy.any():
-            d2 = self.N2[:n] - 2 * (self.C[:n] @ x) + x @ x
+            d2 = self.N2[rows] - 2 * (self.C[rows] @ x) + x @ x
             r = min(r, float(np.sqrt(max(d2[enemy].min(), 0.0))) * 0.5)
         if n < self.max_cells:
             self._add(x, max(r, self.r_min), y)
+
+    # ---- fast training: compare a sample only with nearby cells -------------
+    def _build_index(self):
+        n = self.n
+        k = max(1, int(round(np.sqrt(n))))
+        G, owner = _kmeans(self.C[:n], k, iters=5)
+        self._order = np.argsort(owner, kind="stable")
+        counts = np.bincount(owner, minlength=k)
+        self._start = np.concatenate([[0], np.cumsum(counts)])
+        self._G, self._G2, self._built = G, (G * G).sum(1), n
+
+    def _candidates(self, x):
+        """Cells worth comparing with x: those in its nearest regions, plus every
+        cell born since the index was built. None means "all cells"."""
+        if not self.route or self.n < self.route_min:
+            return None
+        if self._G is None or self.n - self._built > max(500, 0.25 * self._built):
+            self._build_index()
+        p = min(self.probe, len(self._G))
+        near = np.argpartition(self._G2 - 2 * (self._G @ x), p - 1)[:p]
+        parts = [self._order[self._start[g]:self._start[g + 1]] for g in near]
+        parts.append(np.arange(self._built, self.n))
+        return np.concatenate(parts)
 
     def learn(self, x, y):
         x = np.asarray(x, dtype=float)
@@ -118,11 +146,18 @@ class Colony:
             self._alloc(len(x))
         own_best = 0.0
         wrong = True
+        cand = self._candidates(x) if self.n else None
         if self.n:
-            a = self._activations(x[None, :])[0]
-            idx = np.nonzero(a >= 0.02)[0]
-            if len(idx):
+            if cand is None:
+                a = self._activations(x[None, :])[0]
+                idx = np.nonzero(a >= 0.02)[0]
                 af = a[idx]
+            else:
+                d2 = self.N2[cand] - 2 * (self.C[cand] @ x) + x @ x
+                ac = np.exp(-np.maximum(d2, 0.0) / (2 * self.R[cand] ** 2))
+                keep = ac >= 0.02
+                idx, af = cand[keep], ac[keep]
+            if len(idx):
                 self.H[idx] += 1
                 own = self.Y[idx] == y
                 io, ao = idx[own], af[own]
@@ -144,7 +179,7 @@ class Colony:
                 votes = [w[labs == c].sum() for c in classes]
                 wrong = classes[int(np.argmax(votes))] != y
         if wrong or own_best < 0.3:
-            self._birth(x, y)
+            self._birth(x, y, cand)
 
     def end_epoch(self):
         """Metabolism: only cells that were in play this epoch age."""
@@ -157,6 +192,7 @@ class Colony:
             arr[:k] = arr[:n][alive]
         self.H[:] = 0
         self.n = k
+        self._G = None   # cells moved around: the routing index is stale
         for i in range(k):  # mitosis
             if self.E[i] > self.split_at and self.n < self.max_cells:
                 self.E[i] /= 2

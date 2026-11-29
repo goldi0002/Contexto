@@ -52,3 +52,10 @@ def test_fast_colony_agrees_with_exhaustive_answers():
     fc = FastColony(c, probe=6)
     same = np.mean(np.array(fc.predict_many(Xte)) == np.array(c.predict_many(Xte)))
     assert same > 0.97
+
+
+def test_routed_training_is_close_to_exhaustive_training():
+    Xtr, Ytr, Xte, Yte = D.split(*D.checkerboard(1500))
+    plain = Colony(max_cells=600, vote_k=1).fit(Xtr, Ytr, epochs=10)
+    routed = Colony(max_cells=600, vote_k=1, route=True, probe=5, route_min=100).fit(Xtr, Ytr, epochs=10)
+    assert routed.accuracy(Xte, Yte) > plain.accuracy(Xte, Yte) - 0.05
