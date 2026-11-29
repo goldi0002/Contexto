@@ -181,3 +181,38 @@ Final run on 50,000 training images, official test set scored once:
 - Cosine alone made the colony worse (0.860 vs 0.885); it only helped in
   combination with blur and PCA.
 - The cell cap of 20,000 was not tuned, and results are from one split and seed.
+
+## Trying to beat kNN (`benchmark_voting.py`)
+
+Same MNIST setup (50,000 training images, blur+cosine+PCA30 distance for every
+method, settings chosen on validation, official test set scored once per row).
+
+| method | test accuracy | memory |
+|---|---|---|
+| kNN storing all 50,000 images | **0.976** | 50,000 images |
+| colony, strongest cell decides | 0.972 | 50,000 cells |
+| kNN storing 20,000 images | **0.971** | 20,000 images |
+| colony, strongest cell decides | 0.968 | 20,000 cells |
+| colony, all cells vote (old rule) | 0.944 | 20,000 cells |
+
+**Result: the colony did not beat kNN.** It came close (0.972 vs 0.976), and the
+gaps of 0.3 to 0.4 points are about the size of the noise on a single run.
+
+What was tried:
+- **Per-cell learned distance** (`Colony(adaptive=True)`): each cell learns which
+  dimensions to trust (enemy spread divided by own-class spread). Validation
+  accuracy 0.965 vs 0.972 without it, and 4x slower. No gain, so it is off by
+  default and not used above.
+- **Decision rule** (`Colony(vote_k=1)`): the original rule let every nearby cell
+  vote, so crowds of cells drowned out the closest one. Letting only the
+  strongest cell decide raised accuracy from 0.944 to 0.968 (20,000 cells). This
+  was the real bottleneck, and the largest improvement in this project.
+- More cells always helped (12k: 0.967, 20k: 0.969, 30k: 0.974, 50k: 0.978 on
+  validation), up to the point where the colony stores about as many cells as
+  kNN stores images. At that point it is essentially kNN with refined territories.
+
+**Honest conclusion.** On MNIST, the colony's cells are a compressed version of
+kNN's memory, and they cannot beat the thing they approximate when the metric is
+the same. To beat kNN the colony would need information kNN does not use: a better
+learned metric (the per-cell version did not deliver one) or a different kind of
+cell, for example one that covers a curved region of digit variations.
