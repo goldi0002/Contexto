@@ -445,6 +445,28 @@ and the feature learner now follows the colony's own rules. Honest details:
   drift gave no gain. The class information sits in the combination of detectors, not in single ones. That code
   was not kept.
 
+**Cell cap on the sensor datasets** (`benchmark_sensors_budget.py`). The per-phase cap that fixed class-incremental
+MNIST also helps here, with the cap given as a fraction of the phase's training series (these sets are tiny).
+Tuned on seeds 700-704 by a subagent, confirmed by the subagent on 1100-1109 and by me on seeds 1200-1209 (10 seeds,
+nothing tuned on them). Average old-class accuracy after new ones | all classes together | cells after learning the new classes:
+
+| features and recipe | later | together | cells |
+|---|---|---|---|
+| kNN on raw series | 0.768 | 0.768 | n/a |
+| raw, previous best recipe | 0.805 | 0.792 | 773 |
+| raw, cap | 0.801 (cap 0.6) - 0.821 (cap 1.0) | 0.745 - 0.792 | 222 - 337 |
+| learned, previous best recipe | 0.812 | 0.842 | 823 |
+| **learned, cap 1.0 + 2 stored examples per class + spacing + rehearsal** | **0.834** | **0.842** | **347** |
+| learned, cap 0.6 + nearest-centre + 5 stored examples per class + spacing + rehearsal | 0.835 | 0.833 | 222 |
+| same without rehearsal | 0.810 | 0.833 | 222 |
+
+Takeaways: with learned features the cap gives the same or slightly better old-class accuracy than the previous
+recipe with 2.4-3.7 times fewer cells (the 1.0 cap also keeps the 'together' score; the tighter 0.6 cap loses
+a point there). Rehearsal is still needed (dropping it costs 2.5 points). Caps of 0.1-0.2 collapse accuracy, a cap without spacing is bad on tiny
+data, and raw features gain accuracy only at the loose cap. The subagent's first confirmation (seeds 1100-1109) gave
+0.844 for the 0.6 cap against 0.803 for the previous recipe; on mine the gap is 0.835 against 0.812, so the gain is
+2-4 points and differences below 2 points are noise. A per-phase cell count of 33-84 on these sets is a coarse prototype count.
+
 ## Honest conclusion
 
 The colony is not a standard neural network, and not a better one. It is closest to
