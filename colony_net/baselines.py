@@ -80,3 +80,52 @@ class MLP:
     def accuracy(self, X, Y):
         pred = self._forward(self.np.array(X))[-1].argmax(1)
         return float((pred == self.np.array(Y)).mean())
+
+
+class OnlineMLP:
+    """One-hidden-layer network trained by plain SGD, one sample at a time."""
+
+    def __init__(self, n_in, n_classes, hidden=32, lr=0.05, seed=0):
+        import numpy as np
+        self.np = np
+        rng = np.random.default_rng(seed)
+        self.W1 = rng.normal(0, 1 / math.sqrt(n_in), (n_in, hidden))
+        self.b1 = np.zeros(hidden)
+        self.W2 = rng.normal(0, 1 / math.sqrt(hidden), (hidden, n_classes))
+        self.b2 = np.zeros(n_classes)
+        self.lr = lr
+
+    def _fwd(self, x):
+        h = self.np.tanh(x @ self.W1 + self.b1)
+        return h, h @ self.W2 + self.b2
+
+    def predict(self, x):
+        return int(self._fwd(self.np.asarray(x))[1].argmax())
+
+    def predict_many(self, X):
+        return [self.predict(x) for x in X]
+
+    def learn(self, x, y):
+        np = self.np
+        x = np.asarray(x)
+        h, z = self._fwd(x)
+        p = np.exp(z - z.max())
+        p /= p.sum()
+        p[y] -= 1.0
+        dh = (self.W2 @ p) * (1 - h * h)
+        self.W2 -= self.lr * np.outer(h, p)
+        self.b2 -= self.lr * p
+        self.W1 -= self.lr * np.outer(x, dh)
+        self.b1 -= self.lr * dh
+
+    def fit(self, X, Y, epochs=3, seed=0):
+        order = list(range(len(X)))
+        rng = self.np.random.default_rng(seed)
+        for _ in range(epochs):
+            rng.shuffle(order)
+            for i in order:
+                self.learn(X[i], Y[i])
+        return self
+
+    def accuracy(self, X, Y):
+        return sum(p == y for p, y in zip(self.predict_many(X), Y)) / len(Y)

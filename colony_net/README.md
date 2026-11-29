@@ -14,13 +14,14 @@ Details are in the docstring of `colony.py`.
 |---|---|
 | `colony.py` | the colony (birth, contact, mitosis, death, decision rule) |
 | `layered.py` | two stacked colonies: a sensor colony that learns local patterns, region pooling, feature selection, then a decision colony |
+| `sensors.py` | loader for real sensor time series (UCR/UEA archive): smartwatch, hand motion, appliance current/power |
 | `fast.py` | `FastColony`: groups cells into regions so a query is routed to a few regions and compares with only the cells inside |
 | `subspace.py` | cells that cover a small flat patch (a center plus learned directions of variation) instead of a point |
 | `metrics.py` | distance measures as input transforms: blur, cosine, PCA |
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
-| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py` | the benchmarks |
-| `test_*.py` | 14 tests |
+| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py` | the benchmarks |
+| `test_*.py` | 16 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -142,6 +143,73 @@ or batched implementation could go further.
 
 Together with `FastColony` for queries, both training and answering now avoid
 looking at cells that are nowhere near the sample.
+
+## Real sensor streams (`sensors.py`, `benchmark_sensors.py`)
+
+Five real datasets from the public UCR/UEA time-series archive: smartwatch
+accelerometer+gyroscope (BasicMotions, 80 series), hand motion (GunPoint, 200),
+appliance current (PLAID, 1,074), appliance power (ACSF1, 200) and electricity
+demand (ItalyPowerDemand, 1,096). Each series is resampled to 64 points per channel
+and standardised. Every number is the mean over 10 random orderings (± std).
+The colony uses one setting everywhere, with radii taken from the first 30 arrivals.
+
+**1. Streaming, test-then-train** (each sample is predicted before it is learned;
+accuracy over the whole stream):
+
+| dataset | colony | kNN | online neural net |
+|---|---|---|---|
+| BasicMotions | 0.501 | **0.680** | 0.481 |
+| GunPoint | 0.849 | **0.892** | 0.658 |
+| PLAID | **0.508** | 0.465 | 0.389 |
+| ACSF1 | **0.504** | 0.488 | 0.150 |
+| ItalyPowerDemand | **0.962** | 0.961 | 0.935 |
+
+The colony learns in one pass, never revisits a sample, and beats the online
+neural network everywhere. It is level with kNN, ahead on three datasets and
+behind on two (the two with the fewest samples or most dimensions).
+
+**2. New classes later.** Learn half the classes, then only the other half. Accuracy
+on the first half's classes, compared with the same model trained on everything
+together (the gap is what was forgotten):
+
+| dataset | colony: later vs together | online net: later vs together | kNN |
+|---|---|---|---|
+| BasicMotions | 0.639 vs 0.768 | 0.443 vs 0.563 | 0.787 |
+| GunPoint | 0.351 vs 0.935 | 0.000 vs 0.898 | 0.957 |
+| PLAID | 0.446 vs 0.565 | 0.016 vs 0.339 | 0.516 |
+| ACSF1 | 0.343 vs 0.477 | 0.010 vs 0.168 | 0.611 |
+| ItalyPowerDemand | 0.655 vs 0.974 | 0.006 vs 0.965 | 0.964 |
+
+**The colony forgets less than the online network, but it does forget.** It loses
+about 12-13 points on the four-to-eleven-class sets and a lot on the two-class sets,
+where new-class samples fall inside the old cells' territory and shrink them. The
+online network loses nearly everything. kNN cannot forget because it keeps every
+sample. This is weaker than the spiral demo earlier in this README, where the classes
+were well separated. Switching off cell death did not help; punishing only the single
+strongest wrong cell helped on ACSF1 (0.343 to 0.505) but not elsewhere, so it was
+not adopted.
+
+**3. Spotting never-seen classes** (AUROC, 0.5 = chance, 1.0 = perfect):
+
+| dataset | colony | kNN |
+|---|---|---|
+| BasicMotions | 0.792 | **0.857** |
+| GunPoint | 0.609 | **0.885** |
+| PLAID | **0.629** | 0.620 |
+| ACSF1 | **0.622** | 0.590 |
+| ItalyPowerDemand | 0.763 | **0.879** |
+
+The colony's "no cell fires strongly" signal is a usable novelty detector but not a
+better one than plain distance to the nearest stored sample.
+
+**Verdict for sensor data.** Single-pass streaming learning works and is competitive
+with kNN. Memory: kNN keeps every sample, while the colony ended with cells equal to
+17% (ItalyPowerDemand), 31% (GunPoint), 71% (ACSF1), 83% (PLAID) and 92%
+(BasicMotions) of the sample count, so the saving is real on only two of five datasets.
+The claimed advantage in learning new classes without forgetting
+holds only partly on real data, and the novelty signal is no better than kNN's.
+All datasets are small (80 to 1,096 series), so differences of a few points are
+within noise.
 
 ## Honest conclusion
 
