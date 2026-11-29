@@ -59,3 +59,26 @@ def test_routed_training_is_close_to_exhaustive_training():
     plain = Colony(max_cells=600, vote_k=1).fit(Xtr, Ytr, epochs=10)
     routed = Colony(max_cells=600, vote_k=1, route=True, probe=5, route_min=100).fit(Xtr, Ytr, epochs=10)
     assert routed.accuracy(Xte, Yte) > plain.accuracy(Xte, Yte) - 0.05
+
+
+def test_protected_cells_survive_death_but_unprotected_do_not():
+    import numpy as np
+    for protect, survives in ((True, True), (False, False)):
+        c = Colony(r0=1.0, max_cells=10, vote_k=1, protect=protect)
+        c.learn(np.array([0.0, 0.0]), 0)
+        c.learn(np.array([0.1, 0.0]), 0)      # the cell fires on its own class -> "has proven itself"
+        c.E[0] = -1.0                          # then a stretch of enemy hits drains its energy
+        c.H[0] = 1
+        c.end_epoch()
+        assert (c.n == 1) == survives
+
+
+def test_forgetting_options_run_and_keep_old_classes_reasonably():
+    X, Y = D.spirals(n_per_arm=150, arms=3, noise=0.03)
+    A = [(x, y) for x, y in zip(X, Y) if y < 2]
+    B = [(x, y) for x, y in zip(X, Y) if y == 2]
+    old = ([a for a, _ in A], [b for _, b in A])
+    for kw in ({}, dict(protect=True, decision_power=0.5), dict(protect=True, decision_power=0.5, geometric_shrink=0.5)):
+        c = Colony(max_cells=600, vote_k=1, **kw).fit(*old, epochs=10)
+        c.fit([a for a, _ in B], [b for _, b in B], epochs=10)
+        assert c.accuracy(*old) > 0.8

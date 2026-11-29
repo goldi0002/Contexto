@@ -20,8 +20,8 @@ Details are in the docstring of `colony.py`.
 | `metrics.py` | distance measures as input transforms: blur, cosine, PCA |
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
-| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py` | the benchmarks |
-| `test_*.py` | 16 tests |
+| `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py`, `benchmark_continual.py` | the benchmarks |
+| `test_*.py` | 18 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -210,6 +210,54 @@ The claimed advantage in learning new classes without forgetting
 holds only partly on real data, and the novelty signal is no better than kNN's.
 All datasets are small (80 to 1,096 series), so differences of a few points are
 within noise.
+
+## Reducing forgetting (`benchmark_continual.py`)
+
+The sensor tests showed the colony forgets old classes when new ones arrive. Four
+subagents each tried a different fix in an isolated copy of the code; I then
+rebuilt the useful parts myself and measured them on 10 fresh random seeds
+(100-109) that none of them had tuned on. Three options, all off by default:
+
+- `protect=True`: a cell that has ever fired on its own class cannot die.
+- `decision_power=0.5` (with `vote_k=1`): rank cells by distance / radius^0.5 instead of
+  distance / radius, so large new cells stop beating small old ones.
+- `geometric_shrink=0.5`: an enemy hit sets radius <= 0.5 x distance to the enemy
+  sample, so repeated hits do not keep shrinking a cell; energy is charged only
+  when the radius actually retreated.
+
+Average over the five sensor datasets (per-dataset numbers: run the script):
+
+| options | old classes after new ones | same model trained together | streaming |
+|---|---|---|---|
+| none (baseline) | 0.458 | 0.720 | 0.673 |
+| protect | 0.491 | 0.748 | 0.673 |
+| protect + power | 0.538 | 0.768 | 0.696 |
+| protect + geometric | 0.554 | 0.742 | 0.697 |
+| **protect + power + geometric** | **0.577** | 0.761 | **0.710** |
+
+The old-class score rose on all five datasets, and the worst per-dataset streaming
+change was -0.6 points (ItalyPowerDemand). It narrows the forgetting gap but does not
+close it: for example GunPoint is 0.363 against 0.872 trained together.
+
+**Cost on ordinary batch problems:**
+
+| option set | MNIST 10k test | noisy toy problems |
+|---|---|---|
+| none | 0.962 | baseline |
+| protect + power | 0.964 | about -1 point |
+| protect + power + geometric | 0.948 | about -1.5 to -2 points |
+
+The geometric rule alone causes the MNIST drop (0.940 on its own), so there are two modes:
+- **Streaming / new classes later (recommended for sensor-like data):**
+  `Colony(vote_k=1, protect=True, decision_power=0.5)`; add `geometric_shrink=0.5` when
+  retention matters most and a ~1.5 point loss on big batch problems is acceptable.
+- **One-off batch training on a large fixed dataset:** leave all three off.
+
+What the subagents found that did not work: a radius floor from own-class evidence
+(no useful gain), support-weighted consolidation (it helped sensor data but cost 1
+point on MNIST at the setting tried and the right threshold depends on data scale).
+Per-subagent numbers were tuned on seeds 0-9 and were more optimistic than the
+fresh-seed numbers above.
 
 ## Honest conclusion
 

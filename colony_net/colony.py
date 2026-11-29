@@ -20,6 +20,14 @@ Decision rule: with vote_k=None every cell that fires votes (fine for small
 problems). With vote_k=1 only the strongest cell decides, which works much
 better on bigger problems (crowds of cells no longer drown out the closest one).
 
+Options that reduce forgetting when new classes arrive later (all off by default):
+  protect=True            a cell that has ever fired on its own class cannot die
+  decision_power=p        with vote_k=1, rank cells by distance / radius**p instead of
+                          distance / radius (p=0.5 stops big new cells beating small old ones)
+  geometric_shrink=rho    an enemy hit sets radius <= rho * distance to the enemy sample,
+                          so repeated hits do not keep shrinking a cell, and the cell is
+                          only charged energy when its radius actually retreated
+
 Cells are stored in numpy arrays, so each sample is compared with all cells at
 once. Requires numpy.
 """
@@ -36,16 +44,18 @@ CellView = namedtuple("CellView", "c r y e")
 class Colony:
     def __init__(self, r0=0.25, r_min=0.02, gain=0.4, pain=0.8, pull=0.05,
                  shrink=0.5, decay=0.85, split_at=6.0, max_cells=400, seed=0,
-                 vote_k=None, route=False, probe=5, route_min=1500):
+                 vote_k=None, route=False, probe=5, route_min=1500,
+                 protect=False, decision_power=1.0, geometric_shrink=None):
         self.r0, self.r_min = r0, r_min
         self.gain, self.pain, self.pull, self.shrink = gain, pain, pull, shrink
         self.decay, self.split_at, self.max_cells = decay, split_at, max_cells
         self.vote_k = vote_k
+        self.protect, self.decision_power, self.geometric_shrink = protect, decision_power, geometric_shrink
         self.route, self.probe, self.route_min = route, probe, route_min  # fast training (see learn)
         self._G = None
         self.rng = random.Random(seed)
         self.n = 0
-        self.C = self.R = self.Y = self.E = self.H = self.N2 = None
+        self.C = self.R = self.Y = self.E = self.H = self.N2 = self.P = None
 
     # ---- storage ----------------------------------------------------------
     def _alloc(self, dim):
@@ -56,11 +66,13 @@ class Colony:
         self.E = np.zeros(cap)
         self.H = np.zeros(cap, dtype=np.int64)
         self.N2 = np.zeros(cap)  # cached squared length of each center
+        self.P = np.zeros(cap, dtype=bool)  # has this cell ever fired on its own class?
 
     def _add(self, c, r, y, e=1.0):
         i = self.n
         self.C[i], self.R[i], self.Y[i], self.E[i], self.H[i] = c, r, y, e, 0
         self.N2[i] = float(self.C[i] @ self.C[i])
+        self.P[i] = False
         self.n += 1
 
     @property
@@ -70,11 +82,14 @@ class Colony:
                 for i in range(self.n)]
 
     # ---- inference --------------------------------------------------------
+    def _dist2(self, X):
+        C = self.C[:self.n]
+        return np.maximum((X * X).sum(1)[:, None] - 2 * X @ C.T + self.N2[:self.n][None, :], 0.0)
+
     def _activations(self, X):
         """Matrix (samples x cells) of how strongly each cell fires."""
-        C, R = self.C[:self.n], self.R[:self.n]
-        d2 = (X * X).sum(1)[:, None] - 2 * X @ C.T + self.N2[:self.n][None, :]
-        return np.exp(-np.maximum(d2, 0.0) / (2 * R * R)[None, :])
+        R = self.R[:self.n]
+        return np.exp(-self._dist2(X) / (2 * R * R)[None, :])
 
     def predict_many(self, X, floor=0.02):
         """Predicted class for each row of X (None if vote_k is None and no cell fires)."""
@@ -83,7 +98,12 @@ class Colony:
             return [None] * len(X)
         out = []
         for i in range(0, len(X), 1000):
-            out += self._decide(self._activations(X[i:i + 1000]), floor)
+            part = X[i:i + 1000]
+            if self.vote_k == 1 and self.decision_power != 1.0:
+                score = np.sqrt(self._dist2(part)) / self.R[:self.n] ** self.decision_power
+                out += [int(v) for v in self.Y[:self.n][score.argmin(1)]]
+            else:
+                out += self._decide(self._activations(part), floor)
         return out
 
     def _decide(self, A, floor):
@@ -164,12 +184,19 @@ class Colony:
                 ie, ae = idx[~own], af[~own]
                 if len(io):
                     own_best = float(ao.max())
+                    self.P[io] = True
                     self.E[io] += self.gain * ao
                     self.C[io] += (self.pull * ao)[:, None] * (x - self.C[io])
                     self.N2[io] = (self.C[io] ** 2).sum(1)
-                if len(ie):
+                if len(ie) and self.geometric_shrink is None:
                     self.E[ie] -= self.pain * ae
                     self.R[ie] = np.maximum(self.r_min, self.R[ie] * (1 - self.shrink * ae))
+                elif len(ie):
+                    dist = np.sqrt(np.maximum(self.N2[ie] - 2 * (self.C[ie] @ x) + x @ x, 0.0))
+                    old = self.R[ie]
+                    new = np.maximum(self.r_min, np.minimum(old, self.geometric_shrink * dist))
+                    self.R[ie] = new
+                    self.E[ie] -= self.pain * ae * (new < old - 1e-12)   # charged only if it retreated
                 if self.vote_k:
                     top = np.argsort(-af)[:self.vote_k]
                     w, labs = af[top], self.Y[idx][top]
@@ -186,9 +213,12 @@ class Colony:
         n = self.n
         played = self.H[:n] > 0
         self.E[:n][played] *= self.decay
-        alive = ~(played & (self.E[:n] < 0))
+        dying = played & (self.E[:n] < 0)
+        if self.protect:
+            dying &= ~self.P[:n]
+        alive = ~dying
         k = int(alive.sum())
-        for arr in (self.C, self.R, self.Y, self.E, self.N2):
+        for arr in (self.C, self.R, self.Y, self.E, self.N2, self.P):
             arr[:k] = arr[:n][alive]
         self.H[:] = 0
         self.n = k
@@ -202,6 +232,7 @@ class Colony:
                 self.C[i] += jitter
                 self.N2[i] = float(self.C[i] @ self.C[i])
                 self._add(twin, self.R[i], self.Y[i], self.E[i])
+                self.P[self.n - 1] = self.P[i]
 
     def fit(self, X, Y, epochs=15, log=None):
         X = np.asarray(X, dtype=float)
