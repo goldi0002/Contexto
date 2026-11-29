@@ -21,7 +21,7 @@ Details are in the docstring of `colony.py`.
 | `baselines.py` | kNN and a normal backprop network, for honest comparison |
 | `datasets.py`, `sequences.py`, `mnist.py` | toy 2-D data, motif sequences, MNIST download/loader |
 | `benchmark.py`, `benchmark_mnist.py`, `benchmark_subspace.py`, `benchmark_fast.py`, `benchmark_training.py`, `benchmark_sensors.py`, `benchmark_continual.py` | the benchmarks |
-| `test_*.py` | 19 tests |
+| `test_*.py` | 21 tests |
 
 Setup: `pip install -r requirements.txt`. Run `python3 benchmark.py`,
 `python3 benchmark_mnist.py --train 10000`, `python3 -m pytest -q`.
@@ -275,6 +275,37 @@ The geometric rule alone causes the MNIST drop (0.940 on its own). So there are 
   for the later phases; add `geometric_shrink=0.5` when retention matters most and a
   ~1.5 point loss on big batch problems (and 2.4 points on 'together' here) is acceptable.
 - **One-off batch training on a large fixed dataset:** leave everything off.
+
+**Spacing cap and interpolation rehearsal (fresh seeds 500-509, never tuned on).** Two more
+options, off by default. `spacing=0.5` caps a newborn cell's radius at half the median
+nearest-neighbour distance between samples of its own class, which stops big cells from
+swallowing a class that has only a few samples. `fit(..., rehearse_mix=0.7)` makes most pretend
+samples lie between a cell and a neighbouring cell of the same class. Old classes after new ones:
+
+| options | BasicMotions | GunPoint | PLAID | ACSF1 | ItalyPowerDemand | average |
+|---|---|---|---|---|---|---|
+| baseline | 0.676 | 0.286 | 0.409 | 0.314 | 0.409 | 0.419 |
+| protect + power | 0.735 | 0.310 | 0.482 | 0.564 | 0.548 | 0.528 |
+| + geometric + rehearsal | 0.829 | 0.529 | 0.547 | 0.579 | 0.737 | 0.644 |
+| + spacing, measured from a ring of 40 recent raw samples per class | 0.813 | 0.904 | 0.549 | 0.548 | 0.958 | 0.754 |
+| + same, + interpolation rehearsal | 0.871 | 0.915 | 0.572 | 0.548 | 0.959 | **0.773** |
+| + spacing measured from cells only (no raw samples) | 0.805 | 0.497 | 0.567 | 0.552 | 0.624 | 0.609 |
+| + cells-only spacing + interpolation | 0.844 | 0.533 | 0.583 | 0.554 | 0.803 | 0.663 |
+| kNN (keeps every sample) | 0.844 | 0.934 | 0.525 | 0.588 | 0.967 | 0.772 |
+
+- With spacing from the sample ring, the two-class gap to kNN closes (GunPoint 0.92, Italy 0.96)
+  and the average (0.773) matches kNN (0.772). The catch: this keeps 40 raw samples per class,
+  so it is no longer free of stored data. Measuring spacing from the cells alone does not give
+  that gain (0.663).
+- On 'together' and streaming the new options change little (0.753 and 0.708 averages, kNN
+  0.772 and 0.704); I have not yet re-run MNIST or the toy problems with them.
+
+**Class-incremental MNIST** (`benchmark_incremental_mnist.py`, five tasks of two digits, 3 seeds;
+numbers from a subagent run that I have not re-run). The colony beats a fine-tuned MLP
+(average 0.71 to 0.83 against 0.44), but not a replay MLP with 200 stored images (0.91) or kNN
+(0.985). Rehearsal lifts old-class retention early (0.12 to 0.92 on the first task) but its final accuracy
+(0.57) is below the no-rehearsal variants (0.62 to 0.70), since pretend samples come from cells that are
+already degraded. The sensor-data gains do not carry over to MNIST.
 
 What the subagents found that did not work: a radius floor from own-class evidence (no
 useful gain) and support-weighted consolidation (it helped sensor data but cost 1 point
