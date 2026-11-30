@@ -48,9 +48,22 @@ from collections import namedtuple
 
 import numpy as np
 
-from fast import _kmeans
 
 CellView = namedtuple("CellView", "c r y e")
+
+
+def _kmeans(X, k, iters=8, seed=0):
+    rng = np.random.default_rng(seed)
+    G = X[rng.choice(len(X), k, replace=False)].copy()
+    for _ in range(iters):
+        d2 = (X * X).sum(1)[:, None] - 2 * X @ G.T + (G * G).sum(1)[None, :]
+        owner = d2.argmin(1)
+        for g in range(k):
+            members = X[owner == g]
+            if len(members):
+                G[g] = members.mean(0)
+    d2 = (X * X).sum(1)[:, None] - 2 * X @ G.T + (G * G).sum(1)[None, :]
+    return G, d2.argmin(1)
 
 
 class Colony:

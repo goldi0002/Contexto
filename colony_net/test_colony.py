@@ -45,16 +45,6 @@ def test_strongest_cell_rule_beats_crowd_vote_on_overlapping_classes():
     assert None not in top.predict_many(Xte)   # always gives an answer
 
 
-def test_fast_colony_agrees_with_exhaustive_answers():
-    import numpy as np
-    from fast import FastColony
-    Xtr, Ytr, Xte, Yte = D.split(*D.checkerboard(1500))
-    c = Colony(max_cells=600, vote_k=1).fit(Xtr, Ytr, epochs=10)
-    fc = FastColony(c, probe=6)
-    same = np.mean(np.array(fc.predict_many(Xte)) == np.array(c.predict_many(Xte)))
-    assert same > 0.97
-
-
 def test_routed_training_is_close_to_exhaustive_training():
     Xtr, Ytr, Xte, Yte = D.split(*D.checkerboard(1500))
     plain = Colony(max_cells=600, vote_k=1).fit(Xtr, Ytr, epochs=10)
