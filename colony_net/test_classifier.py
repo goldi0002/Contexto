@@ -36,3 +36,19 @@ def test_explain_memory_and_save_load_roundtrip(tmp_path):
     again = ColonyClassifier.load(tmp_path / "m.npz")
     assert again.predict(X) == clf.predict(X)
     again.partial_fit(X[:20], y[:20])          # a loaded model can keep learning
+
+
+def test_saved_model_keeps_its_options_and_loads_without_the_npz_suffix(tmp_path):
+    rng = np.random.default_rng(3)
+    X, y = blobs(rng, [[0, 0, 0], [1.5, 0, 0]], n=120, spread=1.0)
+    y = ["a" if v == 0 else "b" for v in y]
+    clf = ColonyClassifier(max_cells=200, budget=30, vote_k=5, spacing=None,
+                           protect=False, decision_power=1.0, r_min=0.01).fit(X, y)
+    clf.save(tmp_path / "model")               # savez appends .npz, load finds it again
+    again = ColonyClassifier.load(tmp_path / "model")
+    assert again.colony.vote_k == 5 and again.colony.spacing is None
+    assert again.colony.protect is False and again.colony.decision_power == 1.0
+    assert abs(again.colony.r_min - 0.01) < 1e-12
+    assert again.budget == 30 and again.max_cells == 200
+    assert np.array_equal(again.colony.C[:again.colony.n], clf.colony.C[:clf.colony.n])
+    assert again.predict(X) == clf.predict(X)

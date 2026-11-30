@@ -43,6 +43,7 @@ Options that reduce forgetting when new classes arrive later (all off by default
 Cells are stored in numpy arrays, so each sample is compared with all cells at
 once. Requires numpy.
 """
+import os
 import random
 from collections import namedtuple
 
@@ -50,6 +51,20 @@ import numpy as np
 
 
 CellView = namedtuple("CellView", "c r y e")
+
+
+def npz_path(path, add=False):
+    """Path used for a saved model. With add=True, append '.npz' if the name lacks it
+    (what np.savez does by itself); without add, a path that only exists as name + '.npz'
+    resolves to that file, so save('model') then load('model') works."""
+    path = os.fspath(path)
+    if add:
+        return path if path.endswith(".npz") else path + ".npz"
+    if not os.path.exists(path):
+        alt = path + ".npz"
+        if os.path.exists(alt):
+            return alt
+    return path
 
 
 def _kmeans(X, k, iters=8, seed=0):

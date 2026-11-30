@@ -14,9 +14,22 @@ the README: strongest cell decides, protected cells, large cells win less, a spa
 Radii are set automatically from the spread of the first samples, so the features only
 need to be on one consistent scale (for example unit length after cosine normalisation).
 """
+import json
+
 import numpy as np
 
-from colony import Colony
+from colony import Colony, npz_path
+
+
+# every Colony constructor option, so a loaded model behaves exactly like the saved one
+COLONY_FIELDS = ("r0", "r_min", "gain", "pain", "pull", "shrink", "decay", "split_at", "max_cells",
+                 "vote_k", "route", "probe", "route_min", "protect", "decision_power",
+                 "geometric_shrink", "spacing", "spacing_source", "spacing_k", "spacing_min_cells",
+                 "exemplars", "exemplar_rep", "quota", "quota_gate")
+
+
+def _jsonable(v):
+    return v.item() if isinstance(v, np.generic) else v
 
 
 class ColonyClassifier:
@@ -44,10 +57,11 @@ class ColonyClassifier:
         d = np.sqrt(np.maximum(((first[:, None] - first[None]) ** 2).sum(-1), 0))
         med = float(np.median(d[np.triu_indices(len(first), 1)])) if len(first) > 1 else 1.0
         r0 = self.radius_factor * med
-        kw = dict(vote_k=1, protect=True, decision_power=0.5, spacing=0.5, spacing_source='auto', route=True)
-        kw.update(self.opts)
-        return Colony(r0=r0, r_min=0.12 * r0, max_cells=self.max_cells, seed=self.seed,
-                      exemplars=self.exemplars, **kw)
+        kw = dict(r0=r0, r_min=0.12 * r0, max_cells=self.max_cells, seed=self.seed,
+                  exemplars=self.exemplars, vote_k=1, protect=True, decision_power=0.5,
+                  spacing=0.5, spacing_source='auto', route=True)
+        kw.update(self.opts)                    # explicit options win, r0/r_min included
+        return Colony(**kw)
 
     # ---- learning ----
     def partial_fit(self, X, y):
@@ -98,20 +112,35 @@ class ColonyClassifier:
         c = self.colony
         seen = {f"seen_{k}": np.asarray(v) for k, v in c._seen.items()}
         mem = {f"mem_{k}": np.asarray(v) for k, v in c._mem.items()}
-        np.savez(path, C=c.C[:c.n], R=c.R[:c.n], Y=c.Y[:c.n], E=c.E[:c.n], P=c.P[:c.n], H=c.H[:c.n],
+        config = dict(max_cells=self.max_cells, radius_factor=self.radius_factor, epochs=self.epochs,
+                      budget=self.budget, budget_frac=self.budget_frac, exemplars=self.exemplars,
+                      normalize=self.normalize, seed=self.seed)
+        colony = {name: getattr(c, name) for name in COLONY_FIELDS}
+        gaps = {str(k): list(v) for k, v in c._cell_gap.items()}
+        np.savez(npz_path(path, add=True), C=c.C[:c.n], R=c.R[:c.n], Y=c.Y[:c.n], E=c.E[:c.n], P=c.P[:c.n], H=c.H[:c.n],
                  classes=np.array(self.classes_, dtype=object), r0=c.r0, r_min=c.r_min,
                  normalize=self.normalize, max_cells=self.max_cells, epochs=self.epochs, seed=self.seed,
+                 config=np.array(json.dumps(config, default=_jsonable)),
+                 opts=np.array(json.dumps(self.opts, default=_jsonable)),
+                 colony=np.array(json.dumps(colony, default=_jsonable)),
+                 grad=np.array(sorted(c._grad), dtype=np.int64),
+                 cell_gap=np.array(json.dumps(gaps, default=_jsonable)),
                  **seen, **mem)
 
     @classmethod
     def load(cls, path):
-        z = np.load(path, allow_pickle=True)
-        self = cls(max_cells=int(z["max_cells"]), epochs=int(z["epochs"]), normalize=bool(z["normalize"]),
-                   seed=int(z["seed"]))
+        z = np.load(npz_path(path), allow_pickle=True)
+        if "config" in z.files:                 # the options this model was trained with
+            self = cls(**json.loads(str(z["config"])), **json.loads(str(z["opts"])))
+            c = Colony(seed=self.seed, **json.loads(str(z["colony"])))
+        else:                                   # saved before the options were stored: the old defaults
+            self = cls(max_cells=int(z["max_cells"]), epochs=int(z["epochs"]), normalize=bool(z["normalize"]),
+                       seed=int(z["seed"]))
+            c = Colony(r0=float(z["r0"]), r_min=float(z["r_min"]), max_cells=self.max_cells, vote_k=1, protect=True,
+                       decision_power=0.5, spacing=0.5, spacing_source='auto', route=True, seed=self.seed)
         self.classes_ = list(z["classes"])
         n, dim = len(z["C"]), z["C"].shape[1]
-        c = Colony(r0=float(z["r0"]), r_min=float(z["r_min"]), max_cells=self.max_cells, vote_k=1, protect=True,
-                   decision_power=0.5, spacing=0.5, spacing_source='auto', route=True, seed=self.seed)
+        c.max_cells = max(c.max_cells, n)        # never allocate fewer rows than the model has cells
         c._alloc(dim)
         for name in ("C", "R", "Y", "E", "P", "H"):
             getattr(c, name)[:n] = z[name]
@@ -122,5 +151,9 @@ class ColonyClassifier:
                 c._seen[int(key[5:])] = list(z[key])
             elif key.startswith("mem_"):
                 c._mem[int(key[4:])] = z[key]
+        if "grad" in z.files:
+            c._grad = {int(v) for v in z["grad"]}
+        if "cell_gap" in z.files:
+            c._cell_gap = {int(k): (int(a), float(b)) for k, (a, b) in json.loads(str(z["cell_gap"])).items()}
         self.colony = c
         return self

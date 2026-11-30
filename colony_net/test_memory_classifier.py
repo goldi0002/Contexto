@@ -19,4 +19,6 @@ def test_learns_new_classes_later_and_respects_the_memory_cap(tmp_path):
     path = tmp_path / "m.npz"; clf.save(path)
     again = FixedMemoryClassifier.load(path)
     assert again.predict(X[::37]) == clf.predict(X[::37])
+    clf.save(tmp_path / "noext")
+    assert FixedMemoryClassifier.load(tmp_path / "noext").predict(X[::37]) == clf.predict(X[::37])
     assert again.tune_temperature(X[::5], y[::5]) in (0.01, 0.03, 0.1, 0.3)

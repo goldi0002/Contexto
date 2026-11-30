@@ -1,0 +1,13 @@
+# Extra dependencies for the benchmark scripts and demos (demo_intents.py,
+# benchmark_embeddings.py, benchmark_newsgroups.py, benchmark_quota.py).
+# The core library and the tests only need requirements.txt.
+-r requirements.txt
+
+onnxruntime
+tokenizers
+huggingface_hub
+spacy
+
+# Word-vector runs (benchmark_embeddings.py --encoder spacy) also need the model wheel,
+# which is not on PyPI:
+#   pip install --no-deps https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.7.1/en_core_web_md-3.7.1-py3-none-any.whl

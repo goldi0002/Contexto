@@ -12,7 +12,7 @@ Features should be roughly unit length (normalize=True does it for you); the bes
 """
 import numpy as np
 
-from colony import Colony
+from colony import Colony, npz_path
 
 
 class FixedMemoryClassifier:
@@ -71,13 +71,13 @@ class FixedMemoryClassifier:
 
     def save(self, path):
         c = self.colony
-        np.savez(path, C=c.C[:c.n], Y=c.Y[:c.n], E=c.E[:c.n], R=c.R[:c.n], classes=np.array(self.classes_, dtype=object),
+        np.savez(npz_path(path, add=True), C=c.C[:c.n], Y=c.Y[:c.n], E=c.E[:c.n], R=c.R[:c.n], classes=np.array(self.classes_, dtype=object),
                  max_cells=self.max_cells, temperature=self.temperature, quota_gate=self.quota_gate,
                  normalize=self.normalize, seed=self.seed)
 
     @classmethod
     def load(cls, path):
-        z = np.load(path, allow_pickle=True)
+        z = np.load(npz_path(path), allow_pickle=True)
         self = cls(int(z["max_cells"]), float(z["temperature"]), float(z["quota_gate"]), bool(z["normalize"]), int(z["seed"]))
         self.classes_ = list(z["classes"])
         n = len(z["C"])
