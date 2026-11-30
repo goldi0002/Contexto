@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+fitness.svg
+colony_net/data/mnist/
+colony_net/data/sensors/
+.claude/
+colony_net/data/text/
