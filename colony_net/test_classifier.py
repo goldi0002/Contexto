@@ -38,6 +38,16 @@ def test_explain_memory_and_save_load_roundtrip(tmp_path):
     again.partial_fit(X[:20], y[:20])          # a loaded model can keep learning
 
 
+def test_predict_with_vote_k_none_falls_back_to_the_nearest_cell():
+    rng = np.random.default_rng(7)
+    X, y = blobs(rng, [[0, 0, 0], [3, 0, 0]], n=80, spread=0.4)
+    clf = ColonyClassifier(vote_k=None, budget=40).fit(X, y)
+    far = np.array([[50.0, 0.0, 0.0], [-40.0, 0.0, 0.0]])   # outside every cell's radius
+    assert clf.colony.predict_many(far) == [None, None]    # no cell fires...
+    assert clf.predict(far) == [1, 0]                       # ...so the nearest cell decides
+    assert clf.predict(X) == clf.predict(X)
+
+
 def test_saved_model_keeps_its_options_and_loads_without_the_npz_suffix(tmp_path):
     rng = np.random.default_rng(3)
     X, y = blobs(rng, [[0, 0, 0], [1.5, 0, 0]], n=120, spread=1.0)

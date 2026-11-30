@@ -86,7 +86,14 @@ class ColonyClassifier:
 
     # ---- using it ----
     def predict(self, X):
-        ids = self.colony.predict_many(self._x(X))
+        X = self._x(X)
+        ids = self.colony.predict_many(X)
+        missing = [k for k, i in enumerate(ids) if i is None]
+        if missing:                             # vote_k=None and no cell fires: the nearest cell decides
+            c = self.colony
+            score = np.sqrt(c._dist2(X[missing])) / c.R[:c.n] ** c.decision_power
+            for k, near in zip(missing, c.Y[:c.n][score.argmin(1)]):
+                ids[k] = int(near)
         return [self.classes_[i] for i in ids]
 
     def score(self, X, y):

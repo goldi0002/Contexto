@@ -18,7 +18,7 @@ or predict numbers, and it does **not** beat kNN that stores all data on accurac
 | `metrics.py`, `mnist.py`, `datasets.py` | PCA/cosine helpers, MNIST loader, toy data for the tests |
 | `demo_intents.py` | demo: 150 chatbot intents learned in groups (CLINC150) |
 | `benchmark_*.py` | one script per result below |
-| `test_*.py` | 18 tests (`python3 -m pytest -q`) |
+| `test_*.py` | 19 tests (`python3 -m pytest -q`) |
 
 Run from `colony_net/`. `pip install -r requirements.txt` installs what the core and the tests need; the benchmark scripts and demos also need `pip install -r requirements-text.txt` (the MiniLM encoder via onnxruntime, tokenizers, huggingface_hub, and spaCy for the word-vector runs). Datasets and embeddings are downloaded once into `data/` (git-ignored).
 
