@@ -70,9 +70,10 @@ Tested against same-memory kNN with 3-5 seeds; none beat the best kNN on per-cla
 LVQ-style cell updates (+2-4 points over the old colony, still 3-10 behind k-means kNN), top-k soft vote on the old colony cells
 (+2.5, still behind), eviction/merge rules for fixed-memory streams, boundary exemplars, drifting data (sliding-window kNN wins),
 spacing from cell centres alone (fails when classes are small), multi-size patches (+0.2), shifted training copies and test-time shifts (no real gain).
-Farthest-point (k-center) coresets as the cell selector also lose: 20 Newsgroups, 1,000 cells, 3 seeds, .658 against .712 for per-class k-means
-centres and .713 for the colony in the same runs (`benchmark_newsgroups.py` prints it). k-center greedily keeps the odd corners of a class, which
-are the worst points to vote with; averaged centres beat them at equal memory.
+Farthest-point (k-center) coresets as the cell selector also lose, and get worse as topics pile up: 20 Newsgroups, 1,000 cells, 3 seeds, final
+.582 after five groups (per group .862 .762 .676 .621 .582) against .676 for per-class k-means centres, .606 for a random subset and .678 for the
+colony in the same runs (`benchmark_newsgroups.py` prints the row). k-center greedily keeps the odd corners of a class, which are the worst points
+to vote with; averaged centres beat them at equal memory.
 Older sensor-series, speed and toy-problem experiments were removed to keep the repo small; they are in git history.
 
 ## Options in `colony.py` (all off by default)
