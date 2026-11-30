@@ -72,12 +72,15 @@ if __name__ == "__main__":
             A, ya = np.vstack(SX), np.concatenate(SY)
             rr = np.random.default_rng(seed + 9); n = clf.memory()["cells"]
             sub = rr.choice(len(A), min(n, len(A)), replace=False)
-            Yc = clf.colony.Y[:clf.colony.n]; P, PY = [], []
+            Yc = clf.colony.Y[:clf.colony.n]; P, PY, K, KY = [], [], [], []
             for kk, c in enumerate(clf.classes_):
-                G = Q.kmeans(A[ya == c], max(1, int((Yc == kk).sum())), rr); P.append(G); PY += [c] * len(G)
+                k = max(1, int((Yc == kk).sum()))
+                G = Q.kmeans(A[ya == c], k, rr); P.append(G); PY += [c] * len(G)
+                Gc = Q.coreset(A[ya == c], k, rr); K.append(Gc); KY += [c] * len(Gc)
             for name, p in (("colony (fixed memory)", np.array(clf.predict(Xs))),
                             ("kNN, all posts stored", tuned(A, ya, Xv, yv, Xs)),
                             ("kNN, per-class k-means, same mem.", tuned(np.vstack(P), np.array(PY), Xv, yv, Xs)),
+                            ("kNN, per-class coreset, same mem.", tuned(np.vstack(K), np.array(KY), Xv, yv, Xs)),
                             ("kNN, random subset, same memory", tuned(A[sub], ya[sub], Xv, yv, Xs)),
                             ("small net + replay of 200", mlp_rp.predict(Xs, seen)),
                             ("small net, fine-tuned only", mlp_ft.predict(Xs, seen))):

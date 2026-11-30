@@ -167,7 +167,9 @@ class Colony:
             return [int(c) for c in classes[S.argmax(1)]]
         A = np.where(A >= floor, A, 0.0)
         W = A * np.maximum(self.E[:self.n], 0.1)[None, :]
-        S = np.stack([W[:, Yc == c].sum(1) for c in classes], axis=1)
+        onehot = np.zeros((self.n, len(classes)))
+        onehot[np.arange(self.n), np.searchsorted(classes, Yc)] = 1.0    # class sums as one product
+        S = W @ onehot
         fired = (A > 0).any(1)
         best = classes[S.argmax(1)]
         return [int(b) if f else None for b, f in zip(best, fired)]

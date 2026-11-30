@@ -77,6 +77,24 @@ def online_kmeans(A, k, rng):
     return G
 
 
+def coreset(A, k, rng):
+    """k-center greedy (farthest-point) coreset: k real samples that cover the class."""
+    if k >= len(A):
+        return A.copy()
+    best = None
+    for _ in range(3):                                   # 3 random starts, keep the tightest cover
+        i = int(rng.integers(len(A)))
+        sel = [i]
+        d = np.maximum(((A - A[i]) ** 2).sum(1), 0)
+        for _j in range(k - 1):
+            i = int(d.argmax())
+            sel.append(i)
+            d = np.minimum(d, np.maximum(((A - A[i]) ** 2).sum(1), 0))
+        if best is None or d.max() < best[0]:
+            best = (float(d.max()), A[sel].copy())
+    return best[1]
+
+
 def stream(seed, Xtr, ytr, M, gate):
     r = np.random.default_rng(seed)
     classes = r.permutation(77)
@@ -98,7 +116,7 @@ def evaluate(seed, Xtr, ytr, Xte, yte, M, gate, final):
     rr = np.random.default_rng(seed + 50)
     sub = rr.choice(len(A), min(n, len(A)), replace=False)
     sets = {"colony quota": (Cc, Yc), "kNN random": (A[sub], ya[sub]), "kNN all (ceiling)": (A, ya)}
-    for name, fn in (("kNN k-means offline", kmeans), ("kNN k-means online", online_kmeans)):
+    for name, fn in (("kNN k-means offline", kmeans), ("kNN k-means online", online_kmeans), ("kNN coreset", coreset)):
         P, PY = [], []
         for c in np.unique(Yc):
             G = fn(A[ya == c], int((Yc == c).sum()), rr); P.append(G); PY += [c] * len(G)

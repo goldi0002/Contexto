@@ -46,8 +46,9 @@ class FixedMemoryClassifier:
         c = self.colony
         D = c._dist2(self._x(X))
         W = np.exp(-(D - D.min(1, keepdims=True)) / self.temperature)
-        Y = c.Y[:c.n]
-        return np.stack([W[:, Y == k].sum(1) for k in range(len(self.classes_))], axis=1)
+        onehot = np.zeros((c.n, len(self.classes_)))
+        onehot[np.arange(c.n), c.Y[:c.n]] = 1.0     # one matrix product instead of one sum per class
+        return W @ onehot
 
     def predict(self, X):
         out = []
